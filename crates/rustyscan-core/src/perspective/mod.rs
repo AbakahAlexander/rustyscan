@@ -15,7 +15,7 @@ pub fn straighten(img: &RgbaImage, q: Quad) -> Option<RgbaImage> {
     warp_into(
         img,
         &map,
-        Interpolation::Bilinear,
+        Interpolation::Bicubic,
         Rgba([0, 0, 0, 255]),
         &mut out,
     );

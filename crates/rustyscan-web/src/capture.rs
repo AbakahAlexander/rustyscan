@@ -1,4 +1,4 @@
-//! Copy camera frames locally and encode scans and small gallery previews.
+//! Encode scans and build lightweight previews for framing and the gallery.
 
 use leptos::prelude::document;
 use wasm_bindgen::{JsCast, JsValue};
@@ -15,14 +15,11 @@ fn surface(width: u32, height: u32) -> Result<CanvasRenderingContext2d, JsValue>
         .map_err(Into::into)
 }
 
-pub fn snapshot(video: &HtmlVideoElement) -> Result<HtmlCanvasElement, JsValue> {
-    let ctx = surface(video.video_width(), video.video_height())?;
-    ctx.draw_image_with_html_video_element(video, 0., 0.)?;
-    ctx.canvas().ok_or(JsValue::NULL)
-}
-
 pub fn png(image: &rustyscan_core::RgbaImage) -> Result<String, JsValue> {
-    let url = to_canvas(image)?.to_data_url()?;
+    let canvas = to_canvas(image)?;
+    let url = canvas.to_data_url();
+    canvas.set_width(0);
+    let url = url?;
     if url == "data:," {
         return Err(JsValue::NULL);
     }
@@ -30,31 +27,7 @@ pub fn png(image: &rustyscan_core::RgbaImage) -> Result<String, JsValue> {
 }
 
 pub fn thumbnail(image: &rustyscan_core::RgbaImage) -> Result<String, JsValue> {
-    let scale = 108. / image.width().max(image.height()) as f64;
-    let w = (image.width() as f64 * scale).max(1.) as u32;
-    let h = (image.height() as f64 * scale).max(1.) as u32;
-    let ctx = surface(w, h)?;
-    ctx.draw_image_with_html_canvas_element_and_dw_and_dh(
-        &to_canvas(image)?,
-        0.,
-        0.,
-        w as f64,
-        h as f64,
-    )?;
-    ctx.canvas().ok_or(JsValue::NULL)?.to_data_url()
-}
-
-pub fn process(frames: &[HtmlCanvasElement]) -> Result<rustyscan_core::Scan, JsValue> {
-    use rustyscan_core::RgbaImage;
-    let mut images = Vec::new();
-    for frame in frames {
-        let ctx: CanvasRenderingContext2d =
-            frame.get_context("2d")?.ok_or(JsValue::NULL)?.dyn_into()?;
-        let (w, h) = (frame.width(), frame.height());
-        let pixels = ctx.get_image_data(0., 0., w as f64, h as f64)?.data().0;
-        images.push(RgbaImage::from_raw(w, h, pixels).ok_or(JsValue::NULL)?);
-    }
-    Ok(rustyscan_core::scan(&images[0], &images[1..]))
+    png(&rustyscan_core::gallery_thumbnail(image))
 }
 
 fn to_canvas(image: &rustyscan_core::RgbaImage) -> Result<HtmlCanvasElement, JsValue> {
@@ -82,6 +55,7 @@ pub fn outline(video: &HtmlVideoElement) -> Option<String> {
         .ok()?
         .data()
         .0;
+    ctx.canvas()?.set_width(0);
     let image = rustyscan_core::RgbaImage::from_raw(w, h, bytes)?;
     Some(
         rustyscan_core::outline(&image)?

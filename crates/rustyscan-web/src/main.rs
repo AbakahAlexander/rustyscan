@@ -1,4 +1,5 @@
 //! Save a single scan or try the five-shot glare removal guide.
+mod camera;
 mod capture;
 mod gallery;
 mod share;
@@ -23,6 +24,9 @@ async fn open_camera() -> Result<MediaStream, JsValue> {
     let video = MediaTrackConstraints::new();
     // A preference lets laptops fall back to their only camera.
     video.set_facing_mode_str("environment");
+    // Plain values express preferences so cameras with lower limits still work.
+    video.set_width_i32(3840);
+    video.set_height_i32(2880);
     let request = MediaStreamConstraints::new();
     request.set_video(&video);
     JsFuture::from(devices.get_user_media_with_constraints(&request)?)
@@ -63,6 +67,7 @@ fn Camera() -> impl IntoView {
     let count = RwSignal::new(0usize);
     let preview = RwSignal::new(String::new());
     let original = RwSignal::new(String::new());
+    let capturing = RwSignal::new(false);
     let busy = RwSignal::new(false);
     let editing = RwSignal::new(false);
     let bounds = RwSignal::new(FULL);
@@ -150,6 +155,7 @@ fn Camera() -> impl IntoView {
             }
         });
     };
+    let dimensions = RwSignal::new((0, 0));
     let display = move |photo: Photo, url: String| {
         selected.set(Some(photo));
         preview.set(url);
@@ -160,6 +166,7 @@ fn Camera() -> impl IntoView {
     };
     let commit = move |photo: Photo, image: &rustyscan_core::RgbaImage| -> Result<(), JsValue> {
         let url = capture::png(image)?;
+        dimensions.set(image.dimensions());
         gallery
             .try_update(|g| g.store(photo.clone(), image))
             .unwrap()?;
@@ -171,34 +178,41 @@ fn Camera() -> impl IntoView {
         error.set("");
         request_animation_frame(move || {
             request_animation_frame(move || {
-                let result = frames.with_value(|v| capture::process(v)).and_then(|scan| {
-                    let status = if scan.aligned > 0 {
-                        format!("Glare reduction · {} shots combined", scan.aligned + 1)
-                    } else if guided.get() {
-                        "Shots didn’t line up. Using the first photo.".into()
-                    } else if scan.cropped {
-                        "Auto-cropped".into()
-                    } else {
-                        "Scan preview".into()
-                    };
-                    let id = sequence
-                        .try_update_value(|n| {
-                            *n += 1;
-                            *n
-                        })
-                        .unwrap();
-                    let source = scan.uncropped.unwrap_or_else(|| scan.image.clone());
-                    commit(
-                        Photo {
-                            id,
-                            source: source.into(),
-                            corners: scan.corners,
-                            thumb: String::new(),
-                            status,
-                        },
-                        &scan.image,
-                    )
-                });
+                let shots = frames.try_update_value(std::mem::take).unwrap_or_default();
+                let result = rustyscan_core::scan_frames(shots)
+                    .ok_or(JsValue::NULL)
+                    .and_then(|scan| {
+                        let status = if scan.aligned > 0 {
+                            format!("Glare reduction · {} shots combined", scan.aligned + 1)
+                        } else if guided.get() {
+                            "Shots didn’t line up. Using the first photo.".into()
+                        } else if scan.cropped {
+                            "Auto-cropped".into()
+                        } else {
+                            "Scan preview".into()
+                        };
+                        let id = sequence
+                            .try_update_value(|n| {
+                                *n += 1;
+                                *n
+                            })
+                            .unwrap();
+                        let output = std::sync::Arc::new(scan.image);
+                        let source = scan
+                            .uncropped
+                            .map(std::sync::Arc::new)
+                            .unwrap_or_else(|| output.clone());
+                        commit(
+                            Photo {
+                                id,
+                                source,
+                                corners: scan.corners,
+                                thumb: String::new(),
+                                status,
+                            },
+                            &output,
+                        )
+                    });
                 if let Err(reason) = result {
                     error.set(
                         if reason.as_string().as_deref() == Some("Scan exceeds session capacity") {
@@ -207,10 +221,9 @@ fn Camera() -> impl IntoView {
                             "Couldn’t prepare the image. Try again."
                         },
                     );
-                    frames.update_value(|v| v.truncate(count.get()));
+                    count.set(0);
                 } else {
                     close();
-                    frames.update_value(|v| v.clear());
                     count.set(0);
                 }
                 busy.set(false);
@@ -254,7 +267,10 @@ fn Camera() -> impl IntoView {
         let Some(photo) = gallery.with(|g| g.items.iter().find(|p| p.id == id).cloned()) else {
             return;
         };
-        match photo.render().and_then(|img| capture::png(&img)) {
+        match photo.render().and_then(|img| {
+            dimensions.set(img.dimensions());
+            capture::png(&img)
+        }) {
             Ok(url) => {
                 close();
                 reset();
@@ -276,10 +292,37 @@ fn Camera() -> impl IntoView {
         if editing.get() {
             "Drag each corner to the edge of the print.".to_string()
         } else {
-            selected.with(|p| p.as_ref().map(|p| p.status.clone()).unwrap_or_default())
+            let (w, h) = dimensions.get();
+            let status =
+                selected.with(|p| p.as_ref().map(|p| p.status.clone()).unwrap_or_default());
+            format!("{status} · {w} × {h}")
         }
     };
 
+    let receive = move |promise| {
+        busy.set(true);
+        capturing.set(true);
+        error.set("");
+        leptos::task::spawn_local(async move {
+            let result = camera::pixels(promise).await;
+            capturing.set(false);
+            match result {
+                Ok(frame) => {
+                    frames.update_value(|v| v.push(frame));
+                    if !guided.get() || count.get() == 4 {
+                        prepare();
+                    } else {
+                        count.update(|n| *n += 1);
+                        busy.set(false);
+                    }
+                }
+                Err(_) => {
+                    busy.set(false);
+                    error.set("Couldn’t capture this shot. Try again.");
+                }
+            }
+        });
+    };
     let shoot = move |_| {
         if busy.get() {
             return;
@@ -289,18 +332,7 @@ fn Camera() -> impl IntoView {
             error.set("Camera paused. Turn it off and try again.");
             return;
         }
-        match capture::snapshot(&player) {
-            Ok(frame) => {
-                error.set("");
-                frames.update_value(|v| v.push(frame));
-                if !guided.get() || count.get() == 4 {
-                    prepare();
-                } else {
-                    count.update(|n| *n += 1);
-                }
-            }
-            Err(_) => error.set("Couldn’t capture this shot. Try again."),
-        }
+        receive(camera::snapshot(&player, count.get() == 0));
     };
 
     let area = NodeRef::<leptos::html::Div>::new();
@@ -377,7 +409,7 @@ fn Camera() -> impl IntoView {
                     </div>
                 </Show>
                 <Show when=move || busy.get()>
-                    <div class="busy" role="status">"Processing scan…"</div>
+                    <div class="busy" role="status">{move ||if capturing.get() {"Hold still…"} else {"Processing scan…"}}</div>
                 </Show>
                 <div class="guides" aria-hidden="true"></div>
                 <div class="prompt" role="status">
@@ -390,9 +422,17 @@ fn Camera() -> impl IntoView {
                 </div>
             </section>
             <Show when=move || !live.get() && !reviewing()>
-                <button on:click=toggle disabled=move || pending.get()>
+                <button on:click=toggle disabled=move || pending.get() || busy.get()>
                     {move || if pending.get() {"Opening…"} else if error.get().is_empty() {"Enable camera"} else {"Try again"}}
                 </button>
+            </Show>
+            <Show when=move || !live.get() && !reviewing() && !busy.get() && !pending.get()>
+                <label class="device-photo">"Use device camera for a single photo"
+                    <input type="file" accept="image/*" capture="environment" on:change=move |ev|{
+                        guided.set(false);
+                        receive(camera::photo(&event_target::<web_sys::HtmlInputElement>(&ev)));
+                    }/>
+                </label>
             </Show>
             <Show when=move || live.get()>
                 <div class="mode">

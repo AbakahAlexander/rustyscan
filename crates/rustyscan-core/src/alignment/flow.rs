@@ -13,7 +13,9 @@ fn residual(a: &GrayImage, b: &GrayImage, p: Point, q: Point) -> Point {
     let mut best = (f32::INFINITY, Point::zeros());
     for dy in -3..=3 {
         for dx in -3..=3 {
-            let mut cost = 0.;
+            // Subtract each patch's mean brightness change before scoring motion.
+            let mut diffs = [0f32; 49];
+            let mut index = 0;
             for j in -3..=3 {
                 for i in -3..=3 {
                     let x = a[((p.x as i32 + i) as u32, (p.y as i32 + j) as u32)][0];
@@ -21,9 +23,12 @@ fn residual(a: &GrayImage, b: &GrayImage, p: Point, q: Point) -> Point {
                         (q.x.round() as i32 + i + dx) as u32,
                         (q.y.round() as i32 + j + dy) as u32,
                     )][0];
-                    cost += x.abs_diff(y).min(40) as f32;
+                    diffs[index] = x as f32 - y as f32;
+                    index += 1;
                 }
             }
+            let mean = (diffs.iter().sum::<f32>() / 49.).clamp(-48., 48.);
+            let mut cost = diffs.iter().map(|v| (v - mean).abs().min(40.)).sum::<f32>();
             let shift = Point::new(dx as f32, dy as f32);
             cost += shift.norm_squared() * 18.;
             if cost < best.0 {

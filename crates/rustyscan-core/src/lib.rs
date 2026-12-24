@@ -28,33 +28,57 @@ fn thumbnail(img: &RgbaImage) -> GrayImage {
 }
 
 pub fn scan(first: &RgbaImage, others: &[RgbaImage]) -> Scan {
-    let gray = thumbnail(first);
+    finish(combine(first.clone(), others))
+}
+
+// The browser can reuse the first frame and release the other shots before warping.
+pub fn scan_frames(frames: Vec<RgbaImage>) -> Option<Scan> {
+    let mut shots = frames.into_iter();
+    let result = combine(shots.next()?, shots.as_slice());
+    drop(shots);
+    Some(finish(result))
+}
+
+fn combine(mut first: RgbaImage, others: &[RgbaImage]) -> (RgbaImage, usize, GrayImage) {
+    let gray = thumbnail(&first);
     let size = Point::new(gray.width() as f32, gray.height() as f32);
     let scale = size.component_div(&Point::new(first.width() as f32, first.height() as f32));
     let mut views = Vec::new();
     if !others.is_empty() {
         let features = alignment::features(&gray);
         for frame in others.iter().take(4) {
-            if frame.dimensions() != first.dimensions() {
+            // Supporting shots may be smaller to keep five-shot capture within phone memory.
+            let ratio = frame.width() as f32 * first.height() as f32
+                / (frame.height() as f32 * first.width() as f32);
+            if !(0.98..=1.02).contains(&ratio)
+                || frame.width() < gray.width()
+                || frame.height() < gray.height()
+            {
                 continue;
             }
-            let next = thumbnail(frame);
+            let next =
+                imageops::grayscale(&imageops::thumbnail(frame, gray.width(), gray.height()));
             if let Some(map) = alignment::estimate(&features, &alignment::features(&next), size) {
-                views.push((frame, alignment::flow::Flow::new(map, &gray, &next)));
+                views.push(glare::View::new(
+                    frame,
+                    alignment::flow::Flow::new(map, &gray, &next),
+                    &gray,
+                    &next,
+                ));
             }
         }
     }
     let aligned = views.len();
-    let combined = if aligned == 0 {
-        first.clone()
-    } else {
-        glare::blend(first, &views, scale)
-    };
-    let outline = if aligned == 0 {
-        gray
-    } else {
-        thumbnail(&combined)
-    };
+    if aligned == 0 {
+        return (first, 0, gray);
+    }
+    glare::blend(&mut first, &views, scale);
+    let outline = thumbnail(&first);
+    (first, aligned, outline)
+}
+
+fn finish((combined, aligned, outline): (RgbaImage, usize, GrayImage)) -> Scan {
+    let size = Point::new(outline.width() as f32, outline.height() as f32);
     let corners = detection::detect(&outline)
         .map(|q| q.map(|p| [(p.x / size.x) as f64, (p.y / size.y) as f64]))
         .unwrap_or(FULL);
@@ -117,4 +141,14 @@ pub fn outline(image: &RgbaImage) -> Option<[(f32, f32); 4]> {
     let gray = thumbnail(image);
     detection::detect(&gray)
         .map(|q| q.map(|p| (p.x / gray.width() as f32, p.y / gray.height() as f32)))
+}
+
+// Keep gallery previews small without allocating another full-size browser canvas.
+pub fn gallery_thumbnail(image: &RgbaImage) -> RgbaImage {
+    let scale = 108. / image.width().max(image.height()) as f32;
+    imageops::thumbnail(
+        image,
+        (image.width() as f32 * scale).max(1.) as u32,
+        (image.height() as f32 * scale).max(1.) as u32,
+    )
 }

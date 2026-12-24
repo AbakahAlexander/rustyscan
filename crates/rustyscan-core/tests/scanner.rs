@@ -9,7 +9,7 @@ fn plain_frames_keep_their_original_pixels() {
     let result = scan(&first, &[first.clone(), RgbaImage::new(100, 100)]);
     assert!(!result.cropped);
     assert_eq!(result.aligned, 0);
-    assert_eq!(result.image, first);
+    assert!(result.image == first);
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn unrelated_photo_is_rejected() {
     let first = pattern(8);
     let result = scan(&first, &[pattern(762)]);
     assert_eq!(result.aligned, 0);
-    assert_eq!(result.image, first);
+    assert!(result.image == first);
 }
 
 #[test]
@@ -108,4 +108,54 @@ fn corner_edits_survive_rotation_and_reject_crossed_edges() {
     assert_eq!(a.dimensions(), (b.height(), b.width()));
     points.swap(0, 1);
     assert!(adjust(&source, points).is_none());
+}
+
+#[test]
+fn missing_border_segments_do_not_prevent_a_crop() {
+    let img = RgbaImage::from_fn(480, 600, |x, y| {
+        if (40..440).contains(&x)
+            && (38..560).contains(&y)
+            && !(205..240).contains(&x)
+            && !(280..300).contains(&y)
+        {
+            Rgba([160, 160, 160, 255])
+        } else {
+            WHITE
+        }
+    });
+    let result = scan(&img, &[]);
+    assert!(result.cropped);
+    assert!(result.image.width().abs_diff(400) < 6);
+    assert!(result.image.height().abs_diff(522) < 6);
+}
+
+#[test]
+fn exposure_change_preserves_fine_detail() {
+    let mut first = pattern(17);
+    for x in (65..225).step_by(4) {
+        for y in 80..95 {
+            first[(x, y)] = Rgba([25, 25, 25, 255]);
+        }
+    }
+    let darker = RgbaImage::from_fn(400, 300, |x, y| {
+        let [r, g, b, _] = first[(x, y)].0;
+        Rgba([r - 18, g - 18, b - 18, 255])
+    });
+    let result = scan(&first, &[darker]);
+    assert_eq!(result.aligned, 1);
+    assert!(result.image == first);
+}
+
+#[test]
+fn smaller_supporting_frames_keep_the_reference_resolution() {
+    let reference = image::imageops::resize(
+        &pattern(5),
+        1600,
+        1200,
+        image::imageops::FilterType::Nearest,
+    );
+    let extra = image::imageops::resize(&reference, 800, 600, image::imageops::FilterType::Nearest);
+    let result = rustyscan_core::scan_frames(vec![reference, extra]).unwrap();
+    assert_eq!(result.aligned, 1);
+    assert_eq!(result.image.dimensions(), (1600, 1200));
 }
