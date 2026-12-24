@@ -48,11 +48,17 @@ jobs:
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Build the website
         working-directory: crates/rustyscan-web
-        # GitHub hosts this project under its repository name.
-        run: trunk build --release --locked --public-url /rustyscan/
+        # Some generated scripts keep the same names when their contents change.
+        # Give each build its own URLs so cached modules cannot mix releases.
+        run: |
+          release="assets/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trunk build --release --locked --public-url "/rustyscan/$release/"
+          mkdir -p "site/$release"
+          mv dist/index.html site/
+          mv dist/* "site/$release/"
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: crates/rustyscan-web/dist
+          path: crates/rustyscan-web/site
 
   deploy:
     if: github.ref == 'refs/heads/main'

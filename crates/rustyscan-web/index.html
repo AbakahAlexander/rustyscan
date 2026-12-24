@@ -8,5 +8,31 @@
   <link data-trunk rel="css" href="style.css">
   <link data-trunk rel="rust">
 </head>
-<body></body>
+<body>
+  <div id="startup" role="status" style="margin:15vh auto;text-align:center;font:16px system-ui;color:#102443">
+    <strong>RustyScan</strong>
+    <p>Opening scanner…</p>
+    <button hidden type="button" style="width:auto;padding:12px 24px">Try again</button>
+  </div>
+  <script>
+    // A failed module import can prevent the Rust interface from starting.
+    const startup = document.getElementById("startup");
+    const retry = startup.querySelector("button");
+    function showRetry() {
+      startup.querySelector("p").textContent = "The scanner is taking longer than expected. Check your connection or try again.";
+      retry.hidden = false;
+    }
+    const timeout = setTimeout(showRetry, 12000);
+    window.addEventListener("TrunkApplicationStartupFailed", showRetry);
+    window.addEventListener("TrunkApplicationStarted", () => {
+      clearTimeout(timeout);
+      startup.remove();
+    });
+    retry.onclick = () => {
+      const url = new URL(location.href);
+      url.searchParams.set("v", Date.now());
+      location.replace(url);
+    };
+  </script>
+</body>
 </html>
