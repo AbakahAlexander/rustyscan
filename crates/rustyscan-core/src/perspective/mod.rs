@@ -60,7 +60,8 @@ fn bend(img: &RgbaImage, a: Point, b: Point) -> Point {
 
 // Estimate the color of the surrounding paper only when a consistent,
 // nearly neutral margin exists on at least three sides.
-fn paper_white(img: &RgbaImage, q: Quad, bows: Quad) -> Option<[f32; 3]> {
+fn paper_white(img: &RgbaImage, q: Quad, bows: Quad) -> Option<Paper> {
+    let mut edges = [None; 4];
     let mut samples = Vec::new();
     let mut sides = 0;
     for i in 0..4 {
@@ -79,6 +80,9 @@ fn paper_white(img: &RgbaImage, q: Quad, bows: Quad) -> Option<[f32; 3]> {
             }
         }
         if samples.len() - start >= 14 {
+            let edge = &mut samples[start..];
+            edge.sort_by_key(|rgb| rgb[1]);
+            edges[i] = Some(edge[edge.len() / 2][1] as f32);
             sides += 1;
         }
     }
@@ -89,10 +93,25 @@ fn paper_white(img: &RgbaImage, q: Quad, bows: Quad) -> Option<[f32; 3]> {
     if samples[samples.len() * 3 / 4][1] - samples[samples.len() / 4][1] > 30 {
         return None;
     }
-    Some(samples[samples.len() / 2].map(f32::from))
+    let slope = |a: usize, b: usize| match (edges[a], edges[b]) {
+        (Some(first), Some(last)) => (first - last).clamp(-32., 32.),
+        _ => 0.,
+    };
+    Some(Paper {
+        white: samples[samples.len() / 2].map(f32::from),
+        dx: slope(3, 1),
+        dy: slope(0, 2),
+    })
 }
 
-fn balance(img: &mut RgbaImage, white: [f32; 3]) {
+struct Paper {
+    white: [f32; 3],
+    dx: f32,
+    dy: f32,
+}
+
+fn balance(img: &mut RgbaImage, paper: Paper) {
+    let Paper { white, dx, dy } = paper;
     // Lift midtones gently while keeping black and saturated highlights fixed.
     let tables: [[u8; 256]; 3] = white.map(|channel| {
         let gain = (238. / channel - 1.).clamp(-0.04, 0.24);
@@ -101,9 +120,14 @@ fn balance(img: &mut RgbaImage, white: [f32; 3]) {
             (v + gain * v * (1. - v / 255.) * 2.).round() as u8
         })
     });
-    for px in img.pixels_mut() {
+    // Opposite margins indicate how much the light changes across the print.
+    let (w, h) = img.dimensions();
+    let (sx, sy) = (dx / w as f32, dy / h as f32);
+    for (x, y, px) in img.enumerate_pixels_mut() {
+        let shade = (sx * x as f32 + sy * y as f32 - 0.5 * (dx + dy)) / 255.;
         for i in 0..3 {
-            px[i] = tables[i][px[i] as usize];
+            let v = tables[i][px[i] as usize] as f32;
+            px[i] = (v + shade * v * (1. - v / 255.) * 2.).round() as u8;
         }
     }
 }
@@ -142,5 +166,63 @@ pub fn straighten(img: &RgbaImage, q: Quad) -> Option<RgbaImage> {
     if let Some(white) = paper_white(img, q, bows) {
         balance(&mut out, white);
     }
+    if w.max(h) >= 1200. {
+        refine_detail(&mut out);
+    }
     Some(out)
+}
+
+// Smooth small brightness fluctuations and add limited contrast to soft edges.
+// Work on luminance so sharpening does not introduce colored outlines.
+fn refine_detail(img: &mut RgbaImage) {
+    let light = image::imageops::grayscale(&*img);
+    let mean = imageproc::filter::box_filter(&light, 2, 2);
+    for ((pixel, center), average) in img.pixels_mut().zip(light.pixels()).zip(mean.pixels()) {
+        let diff = center[0] as i16 - average[0] as i16;
+        let change = match diff.abs() {
+            0..=5 => -diff / 2,
+            6..=12 => 0,
+            _ => diff.signum() * ((diff.abs() - 12) / 3).min(8),
+        };
+        for channel in &mut pixel.0[..3] {
+            *channel = (*channel as i16 + change).clamp(0, 255) as u8;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reduces_grain_and_preserves_text_contrast() {
+        let mut img = RgbaImage::from_fn(40, 40, |x, y| {
+            let level = if x < 20 {
+                100 + 4 * ((x + y) % 2) as u8
+            } else {
+                180
+            };
+            Rgba([level, level, level, 255])
+        });
+        refine_detail(&mut img);
+        assert!(img[(5, 5)][0].abs_diff(img[(6, 5)][0]) < 4);
+        assert!(img[(20, 5)][0] - img[(19, 5)][0] > 80);
+    }
+
+    #[test]
+    fn compensates_for_a_darker_right_margin() {
+        let mut img = RgbaImage::from_fn(100, 100, |x, _| {
+            let v = 130 - (x / 6) as u8;
+            Rgba([v, v, v, 255])
+        });
+        balance(
+            &mut img,
+            Paper {
+                white: [230.; 3],
+                dx: 30.,
+                dy: 0.,
+            },
+        );
+        assert!(img[(0, 50)][0].abs_diff(img[(99, 50)][0]) < 5);
+    }
 }

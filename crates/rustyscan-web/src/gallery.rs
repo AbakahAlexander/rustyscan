@@ -1,17 +1,24 @@
-//! Keep editable scans in this page's memory and retire the oldest ones first.
-use crate::capture;
+//! Keep thumbnails and editing details in memory. Load pixels only for the active scan.
+use crate::{camera, capture};
 use rustyscan_core::{adjust, Corners, RgbaImage};
 use std::sync::Arc;
-use wasm_bindgen::JsValue;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
 
-const LIMIT: usize = 64 * 1024 * 1024;
+const LIMIT: usize = 256 * 1024 * 1024;
+
+#[wasm_bindgen(module = "/src/storage.js")]
+extern "C" {
+    fn encode(canvas: web_sys::HtmlCanvasElement) -> js_sys::Promise;
+    fn save(id: usize, blob: JsValue, removed: &[u32]) -> js_sys::Promise;
+    fn load(id: usize) -> js_sys::Promise;
+}
 
 #[derive(Clone)]
 pub struct Photo {
     pub id: usize,
     pub source: Arc<RgbaImage>,
     pub corners: Corners,
-    pub thumb: String,
     pub status: String,
 }
 
@@ -19,41 +26,78 @@ impl Photo {
     pub fn render(&self) -> Result<RgbaImage, JsValue> {
         adjust(&self.source, self.corners).ok_or(JsValue::NULL)
     }
+}
 
-    fn bytes(&self) -> usize {
-        self.source.as_raw().len() + self.thumb.len()
+#[derive(Clone)]
+pub struct Entry {
+    pub id: usize,
+    pub thumb: Arc<String>,
+    corners: Corners,
+    status: String,
+    bytes: usize,
+}
+
+impl Entry {
+    pub async fn open(self) -> Result<Photo, JsValue> {
+        Ok(Photo {
+            id: self.id,
+            source: camera::pixels(load(self.id)).await?.into(),
+            corners: self.corners,
+            status: self.status,
+        })
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Gallery {
-    pub items: Vec<Photo>,
+    pub items: Vec<Entry>,
     pub evicted: usize,
 }
 
 impl Gallery {
-    pub fn store(&mut self, mut photo: Photo, image: &RgbaImage) -> Result<(), JsValue> {
-        photo.thumb = capture::thumbnail(image)?;
-        if photo.bytes() > LIMIT {
-            return Err(JsValue::from_str("Scan exceeds session capacity"));
+    pub async fn store(&mut self, photo: &Photo, thumb: String) -> Result<(), JsValue> {
+        let blob = JsFuture::from(encode(capture::to_canvas(&photo.source)?))
+            .await?
+            .dyn_into::<web_sys::Blob>()?;
+        let bytes = blob.size() as usize + thumb.len();
+        if bytes > LIMIT {
+            return Err(JsValue::NULL);
         }
-        self.insert(photo, LIMIT);
+        let removed = self.insert(
+            Entry {
+                id: photo.id,
+                thumb: thumb.into(),
+                status: photo.status.clone(),
+                corners: photo.corners,
+                bytes,
+            },
+            LIMIT,
+        );
+        JsFuture::from(save(photo.id, blob.into(), &removed)).await?;
         Ok(())
     }
 
-    fn insert(&mut self, photo: Photo, limit: usize) {
-        let id = photo.id;
+    pub async fn delete(id: usize) -> Result<(), JsValue> {
+        JsFuture::from(save(id, JsValue::NULL, &[id as u32])).await?;
+        Ok(())
+    }
+
+    fn insert(&mut self, entry: Entry, limit: usize) -> Vec<u32> {
+        let id = entry.id;
         self.items.retain(|p| p.id != id);
-        self.items.push(photo);
+        self.items.push(entry);
         self.items.sort_by_key(|p| p.id);
-        // Edits keep their capture date. Never evict the scan being edited.
-        let mut bytes: usize = self.items.iter().map(Photo::bytes).sum();
-        self.evicted = 0;
+        let mut bytes: usize = self.items.iter().map(|p| p.bytes).sum();
+        let mut removed = Vec::new();
         while bytes > limit && self.items.len() > 1 {
+            // Preserve the current edit even when it is the oldest scan.
             let i = usize::from(self.items[0].id == id);
-            bytes -= self.items.remove(i).bytes();
-            self.evicted += 1;
+            let old = self.items.remove(i);
+            bytes -= old.bytes;
+            removed.push(old.id as u32);
         }
+        self.evicted = removed.len();
+        removed
     }
 }
 
@@ -63,20 +107,18 @@ mod tests {
     #[test]
     fn edits_replace_the_scan_and_oldest_expires_first() {
         let mut gallery = Gallery::default();
-        let photo = |id| Photo {
+        let entry = |id, bytes| Entry {
             id,
-            source: RgbaImage::new(4, 4).into(),
+            bytes,
             corners: rustyscan_core::FULL,
-            thumb: String::new(),
+            thumb: Default::default(),
             status: String::new(),
         };
-        for id in [1, 2, 1, 3] {
-            gallery.insert(photo(id), 128);
+        for id in [1, 2, 1] {
+            assert!(gallery.insert(entry(id, 20), 40).is_empty());
         }
-        assert_eq!(
-            gallery.items.iter().map(|p| p.id).collect::<Vec<_>>(),
-            [2, 3]
-        );
-        assert_eq!(gallery.evicted, 1);
+        assert_eq!(gallery.insert(entry(3, 20), 40), [1]);
+        assert_eq!(gallery.insert(entry(2, 30), 40), [3]);
+        assert_eq!(gallery.items[0].id, 2);
     }
 }

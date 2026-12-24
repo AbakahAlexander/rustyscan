@@ -30,7 +30,7 @@ pub fn thumbnail(image: &rustyscan_core::RgbaImage) -> Result<String, JsValue> {
     png(&rustyscan_core::gallery_thumbnail(image))
 }
 
-fn to_canvas(image: &rustyscan_core::RgbaImage) -> Result<HtmlCanvasElement, JsValue> {
+pub fn to_canvas(image: &rustyscan_core::RgbaImage) -> Result<HtmlCanvasElement, JsValue> {
     let (w, h) = image.dimensions();
     let ctx = surface(w, h)?;
     let pixels = web_sys::ImageData::new_with_u8_clamped_array_and_sh(

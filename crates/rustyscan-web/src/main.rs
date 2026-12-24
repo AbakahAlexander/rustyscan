@@ -167,10 +167,20 @@ fn Camera() -> impl IntoView {
     let commit = move |photo: Photo, image: &rustyscan_core::RgbaImage| -> Result<(), JsValue> {
         let url = capture::png(image)?;
         dimensions.set(image.dimensions());
-        gallery
-            .try_update(|g| g.store(photo.clone(), image))
-            .unwrap()?;
-        display(photo, url);
+        let thumb = capture::thumbnail(image)?;
+        busy.set(true);
+        leptos::task::spawn_local(async move {
+            let mut next = gallery.get_untracked();
+            let stored = next.store(&photo, thumb).await.is_ok();
+            if stored {
+                gallery.set(next);
+            }
+            display(photo, url);
+            if !stored {
+                error.set("Gallery unavailable or full. Export this scan before leaving it. Earlier scans are unchanged.");
+            }
+            busy.set(false);
+        });
         Ok(())
     };
     let prepare = move || {
@@ -207,26 +217,19 @@ fn Camera() -> impl IntoView {
                                 id,
                                 source,
                                 corners: scan.corners,
-                                thumb: String::new(),
+
                                 status,
                             },
                             &output,
                         )
                     });
-                if let Err(reason) = result {
-                    error.set(
-                        if reason.as_string().as_deref() == Some("Scan exceeds session capacity") {
-                            "This scan exceeds the 64 MiB session limit."
-                        } else {
-                            "Couldn’t prepare the image. Try again."
-                        },
-                    );
-                    count.set(0);
+                if result.is_err() {
+                    error.set("Couldn’t prepare the image. Try again.");
+                    busy.set(false);
                 } else {
                     close();
-                    count.set(0);
                 }
-                busy.set(false);
+                count.set(0);
             })
         });
     };
@@ -264,29 +267,45 @@ fn Camera() -> impl IntoView {
         }
     };
     let open = move |id| {
-        let Some(photo) = gallery.with(|g| g.items.iter().find(|p| p.id == id).cloned()) else {
+        let Some(entry) = gallery.with(|g| g.items.iter().find(|p| p.id == id).cloned()) else {
             return;
         };
-        match photo.render().and_then(|img| {
-            dimensions.set(img.dimensions());
-            capture::png(&img)
-        }) {
-            Ok(url) => {
-                close();
-                reset();
-                display(photo, url);
+        busy.set(true);
+        leptos::task::spawn_local(async move {
+            let result = entry.open().await.and_then(|photo| {
+                let image = photo.render()?;
+                let url = capture::png(&image)?;
+                dimensions.set(image.dimensions());
+                Ok((photo, url))
+            });
+            match result {
+                Ok((photo, url)) => {
+                    close();
+                    reset();
+                    display(photo, url);
+                }
+                Err(_) => error.set("Couldn’t open this scan."),
             }
-            Err(_) => error.set("Couldn’t open this scan."),
-        }
+            busy.set(false);
+        });
     };
     let delete = move |_| {
-        if let Some(photo) = selected.get() {
-            gallery.update(|g| {
-                g.items.retain(|p| p.id != photo.id);
-                g.evicted = 0;
-            });
-            reset();
-        }
+        let Some(photo) = selected.get() else { return };
+        busy.set(true);
+        leptos::task::spawn_local(async move {
+            if !gallery.with_untracked(|g| g.items.iter().any(|p| p.id == photo.id))
+                || Gallery::delete(photo.id).await.is_ok()
+            {
+                gallery.update(|g| {
+                    g.items.retain(|p| p.id != photo.id);
+                    g.evicted = 0;
+                });
+                reset();
+            } else {
+                error.set("Couldn’t delete this scan. Try again.");
+            }
+            busy.set(false);
+        });
     };
     let summary = move || {
         if editing.get() {
@@ -445,7 +464,7 @@ fn Camera() -> impl IntoView {
             </Show>
             <Show when=reviewing>
                 <div class="hint" role="status">{summary}</div>
-                <Show when=move || !editing.get()>
+                <Show when=move || !editing.get() && !busy.get()>
                     <Show when=move || confirming.get()>
                         <div class="actions confirm">
                             <button class="quiet" on:click=move |_|confirming.set(false)>"Cancel"</button>
@@ -491,12 +510,12 @@ fn Camera() -> impl IntoView {
                             view!{
                                 <button class="thumb" aria-pressed=move ||selected.with(|p|p.as_ref().is_some_and(|p|p.id==id)).to_string()
                                     on:click=move |_|open(id)>
-                                    <img src=photo.thumb.clone() alt=format!("Scan {id}")/>
+                                    <img src=photo.thumb.as_ref().clone() alt=format!("Scan {id}")/>
                                 </button>
                             }
                         }).collect_view())}
                     </div>
-                    <small>"Cleared on reload or close. Oldest scans expire at 64 MiB."</small>
+                    <small>"Local to this page. Reloading ends the session. Oldest scans expire at 256 MiB."</small>
                     <div role="status">{move ||gallery.with(|g|if g.evicted>0 {format!("Removed {} older {} to free space.",g.evicted,if g.evicted==1 {"scan"}else{"scans"})}else{String::new()})}</div>
                 </aside>
             </Show>
