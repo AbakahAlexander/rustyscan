@@ -2,6 +2,7 @@
 let session;
 let connection;
 let current;
+let useBuffers = false;
 
 function transaction(db, mode, work) {
     return new Promise((resolve, reject) => {
@@ -69,17 +70,26 @@ function database() {
 export async function save(id, blob, removed) {
     removed = removed.slice();
     const db = await database();
-    await transaction(db, "readwrite", store => {
+    const write = value => transaction(db, "readwrite", store => {
         for (const old of removed) store.delete([session, old]);
-        if (blob) store.put(blob, [session, id]);
+        if (value) store.put(value, [session, id]);
     });
+    // Some WebKit sessions accept binary data but reject Blob records.
+    if (blob && useBuffers) return write(await blob.arrayBuffer());
+    try {
+        await write(blob);
+    } catch (error) {
+        if (!blob || !["UnknownError", "DataCloneError"].includes(error?.name)) throw error;
+        await write(await blob.arrayBuffer());
+        useBuffers = true;
+    }
 }
 
 export async function load(id) {
     const db = await database();
-    return transaction(db, "readonly", store => store.get([session, id]));
+    const value = await transaction(db, "readonly", store => store.get([session, id]));
+    return value instanceof ArrayBuffer ? new Blob([value], {type:"image/png"}) : value;
 }
-
 
 // Retry interrupted cleanup on page load, even before another photo is taken.
 if (typeof document !== "undefined" && navigator.locks && crypto.randomUUID) database().catch(() => {});

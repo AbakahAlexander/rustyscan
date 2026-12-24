@@ -88,8 +88,9 @@ async function processJob({frame, first, last, source, corners, turns, reset}) {
     }
 }
 
-if (inWorker) {
-    // A second module instance owns the worker's memory. Never mount the UI here.
+// WebKit can evaluate this file again when the Wasm bindings import it.
+// Keep the original handler and its initialized scanner together.
+if (inWorker && !self.onmessage) {
     let queue = Promise.resolve();
     self.onmessage = ({data}) => {
         queue = queue.then(async () => {
@@ -140,7 +141,10 @@ async function start() {
             if (data.failed) job.reject();
             else job.resolve(data.result);
         };
+        // Test the complete worker path before handing it a real photo.
         await send({module, wasm});
+        const probe = await send({frame:new ImageData(32,32), first:true, last:true});
+        if (!probe?.[0]?.size) stop();
     } catch {
         stop();
     }
