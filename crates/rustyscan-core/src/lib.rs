@@ -28,53 +28,85 @@ fn thumbnail(img: &RgbaImage) -> GrayImage {
 }
 
 pub fn scan(first: &RgbaImage, others: &[RgbaImage]) -> Scan {
-    finish(combine(first.clone(), others))
+    let mut sequence = Sequence::new(first.clone());
+    for frame in others.iter().take(4) {
+        sequence.add(frame.clone());
+    }
+    sequence.finish()
 }
 
-// The browser can reuse the first frame and release the other shots before warping.
 pub fn scan_frames(frames: Vec<RgbaImage>) -> Option<Scan> {
-    let mut shots = frames.into_iter();
-    let result = combine(shots.next()?, shots.as_slice());
-    drop(shots);
-    Some(finish(result))
+    let mut frames = frames.into_iter();
+    let mut sequence = Sequence::new(frames.next()?);
+    for frame in frames.take(4) {
+        sequence.add(frame);
+    }
+    Some(sequence.finish())
 }
 
-fn combine(mut first: RgbaImage, others: &[RgbaImage]) -> (RgbaImage, usize, GrayImage) {
-    let gray = thumbnail(&first);
-    let size = Point::new(gray.width() as f32, gray.height() as f32);
-    let scale = size.component_div(&Point::new(first.width() as f32, first.height() as f32));
-    let mut views = Vec::new();
-    if !others.is_empty() {
-        let features = alignment::features(&gray);
-        for frame in others.iter().take(4) {
-            // Supporting shots may be smaller to keep five-shot capture within phone memory.
-            let ratio = frame.width() as f32 * first.height() as f32
-                / (frame.height() as f32 * first.width() as f32);
-            if !(0.98..=1.02).contains(&ratio)
-                || frame.width() < gray.width()
-                || frame.height() < gray.height()
-            {
-                continue;
-            }
-            let next =
-                imageops::grayscale(&imageops::thumbnail(frame, gray.width(), gray.height()));
-            if let Some(map) = alignment::estimate(&features, &alignment::features(&next), size) {
-                views.push(glare::View::new(
-                    frame,
-                    alignment::flow::Flow::new(map, &gray, &next),
-                    &gray,
-                    &next,
-                ));
-            }
+// Align each corner while the user moves to the next one. Blending still
+// sees every accepted view together, in the original capture order.
+pub struct Sequence {
+    first: RgbaImage,
+    gray: GrayImage,
+    features: Option<Vec<alignment::Feature>>,
+    views: Vec<glare::View>,
+}
+
+impl Sequence {
+    pub fn new(first: RgbaImage) -> Self {
+        Self {
+            gray: thumbnail(&first),
+            first,
+            features: None,
+            views: Vec::new(),
         }
     }
-    let aligned = views.len();
-    if aligned == 0 {
-        return (first, 0, gray);
+
+    pub fn add(&mut self, frame: RgbaImage) {
+        let gray = &self.gray;
+        let ratio = frame.width() as f32 * self.first.height() as f32
+            / (frame.height() as f32 * self.first.width() as f32);
+        if self.views.len() >= 4
+            || !(0.98..=1.02).contains(&ratio)
+            || frame.width() < gray.width()
+            || frame.height() < gray.height()
+        {
+            return;
+        }
+        let size = Point::new(gray.width() as f32, gray.height() as f32);
+        let features = self
+            .features
+            .get_or_insert_with(|| alignment::features(gray));
+        let next = imageops::grayscale(&imageops::thumbnail(&frame, gray.width(), gray.height()));
+        if let Some(map) = alignment::estimate(features, &alignment::features(&next), size) {
+            self.views.push(glare::View::new(
+                frame,
+                alignment::flow::Flow::new(map, gray, &next),
+                gray,
+                &next,
+            ));
+        }
     }
-    glare::blend(&mut first, &views, scale);
-    let outline = thumbnail(&first);
-    (first, aligned, outline)
+
+    pub fn finish(self) -> Scan {
+        let Self {
+            mut first,
+            mut gray,
+            views,
+            ..
+        } = self;
+        let aligned = views.len();
+        if aligned > 0 {
+            let size = Point::new(gray.width() as f32, gray.height() as f32);
+            let scale =
+                size.component_div(&Point::new(first.width() as f32, first.height() as f32));
+            glare::blend(&mut first, &views, scale);
+            drop(views);
+            gray = thumbnail(&first);
+        }
+        finish((first, aligned, gray))
+    }
 }
 
 fn finish((combined, aligned, outline): (RgbaImage, usize, GrayImage)) -> Scan {
@@ -131,9 +163,23 @@ pub fn adjust(image: &RgbaImage, corners: Corners) -> Option<RgbaImage> {
 }
 
 pub fn rotate(image: &RgbaImage, corners: Corners) -> (RgbaImage, Corners) {
+    (imageops::rotate90(image), rotate_corners(corners))
+}
+
+// Reopen an edited scan directly in its saved orientation.
+pub fn orient(image: RgbaImage, turns: u8) -> RgbaImage {
+    match turns % 4 {
+        1 => imageops::rotate90(&image),
+        2 => imageops::rotate180(&image),
+        3 => imageops::rotate270(&image),
+        _ => image,
+    }
+}
+
+pub fn rotate_corners(corners: Corners) -> Corners {
     let mut next = corners.map(|[x, y]| [1. - y, x]);
     next.rotate_right(1);
-    (imageops::rotate90(image), next)
+    next
 }
 
 // Return fractions so the browser can draw the outline at any display size.

@@ -15,33 +15,6 @@ fn surface(width: u32, height: u32) -> Result<CanvasRenderingContext2d, JsValue>
         .map_err(Into::into)
 }
 
-pub fn png(image: &rustyscan_core::RgbaImage) -> Result<String, JsValue> {
-    let canvas = to_canvas(image)?;
-    let url = canvas.to_data_url();
-    canvas.set_width(0);
-    let url = url?;
-    if url == "data:," {
-        return Err(JsValue::NULL);
-    }
-    Ok(url)
-}
-
-pub fn thumbnail(image: &rustyscan_core::RgbaImage) -> Result<String, JsValue> {
-    png(&rustyscan_core::gallery_thumbnail(image))
-}
-
-pub fn to_canvas(image: &rustyscan_core::RgbaImage) -> Result<HtmlCanvasElement, JsValue> {
-    let (w, h) = image.dimensions();
-    let ctx = surface(w, h)?;
-    let pixels = web_sys::ImageData::new_with_u8_clamped_array_and_sh(
-        wasm_bindgen::Clamped(image.as_raw().as_slice()),
-        w,
-        h,
-    )?;
-    ctx.put_image_data(&pixels, 0., 0.)?;
-    ctx.canvas().ok_or(JsValue::NULL)
-}
-
 // Use a small copy for framing so the live view doesn't read full frames repeatedly.
 pub fn outline(video: &HtmlVideoElement) -> Option<String> {
     let scale = 240. / video.video_width().max(video.video_height()) as f64;

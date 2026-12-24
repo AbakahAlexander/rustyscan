@@ -64,14 +64,6 @@ function database() {
     });
 }
 
-export async function encode(canvas) {
-    try {
-        return await new Promise((resolve, reject) =>
-            canvas.toBlob(blob => blob ? resolve(blob) : reject(), "image/png"));
-    } finally {
-        canvas.width = 0;
-    }
-}
 
 // Write and evict together so a quota failure leaves previous scans intact.
 export async function save(id, blob, removed) {
@@ -85,21 +77,9 @@ export async function save(id, blob, removed) {
 
 export async function load(id) {
     const db = await database();
-    const blob = await transaction(db, "readonly", store => store.get([session, id]));
-    const bitmap = await createImageBitmap(blob);
-    const canvas = document.createElement("canvas");
-    try {
-        canvas.width = bitmap.width;
-        canvas.height = bitmap.height;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(bitmap, 0, 0);
-        return ctx.getImageData(0, 0, canvas.width, canvas.height);
-    } finally {
-        bitmap.close();
-        canvas.width = 0;
-    }
+    return transaction(db, "readonly", store => store.get([session, id]));
 }
 
 
 // Retry interrupted cleanup on page load, even before another photo is taken.
-if (navigator.locks && crypto.randomUUID) database().catch(() => {});
+if (typeof document !== "undefined" && navigator.locks && crypto.randomUUID) database().catch(() => {});

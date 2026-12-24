@@ -33,6 +33,29 @@ function size(width,height,first) {
     return [Math.round(width*scale),Math.round(height*scale)];
 }
 
+// Reuse the capture canvas before it is released, without another full-size copy.
+let reference = "";
+function read(ctx, first) {
+    const {width:w, height:h} = ctx.canvas;
+    if (first) {
+        const scale = Math.min(1, 640/Math.max(w,h));
+        const preview = surface(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));
+        try {
+            preview.drawImage(ctx.canvas,0,0,preview.canvas.width,preview.canvas.height);
+            reference = preview.canvas.toDataURL("image/jpeg",0.9);
+        } finally {
+            preview.canvas.width=0;
+        }
+    }
+    return ctx.getImageData(0,0,w,h);
+}
+
+export function takePreview(){
+    const url=reference;
+    reference="";
+    return url;
+}
+
 async function still(blob,first,video) {
     const bitmap=await createImageBitmap(blob);
     let ctx;
@@ -44,7 +67,7 @@ async function still(blob,first,video) {
         ctx=surface(w,h);
         ctx.imageSmoothingQuality="high";
         ctx.drawImage(bitmap,0,0,w,h);
-        return ctx.getImageData(0,0,w,h);
+        return read(ctx,first);
     } finally {
         bitmap.close();
         if(ctx) ctx.canvas.width=0;
@@ -80,7 +103,7 @@ export async function captureFrame(video,first) {
             }
         }
         if(highest<0) throw new Error("No complete frame");
-        return best.getImageData(0,0,w,h);
+        return read(best,first);
     } finally {
         small.canvas.width=0;
         best.canvas.width=0;
@@ -88,14 +111,8 @@ export async function captureFrame(video,first) {
 }
 "#)]
 extern "C" {
+    #[wasm_bindgen(js_name=takePreview)]
+    pub fn take_preview() -> String;
     #[wasm_bindgen(js_name=captureFrame)]
     pub fn snapshot(video: &HtmlVideoElement, first: bool) -> js_sys::Promise;
-}
-
-pub async fn pixels(promise: js_sys::Promise) -> Result<rustyscan_core::RgbaImage, JsValue> {
-    let data = wasm_bindgen_futures::JsFuture::from(promise)
-        .await?
-        .dyn_into::<web_sys::ImageData>()?;
-    rustyscan_core::RgbaImage::from_raw(data.width(), data.height(), data.data().0)
-        .ok_or(JsValue::NULL)
 }

@@ -167,3 +167,20 @@ aside small, aside [role=status] { color:#50627d; font-size:12px; }
   main:has(aside) section:is(.live,.review) { height:clamp(225px,calc(100svh - 420px),490px); }
 }
 .exports .download { grid-column:1 / -1; color:#184bb6; padding:6px; font-size:14px; }
+
+/* Keep the viewfinder visible during short captures. */
+.draft {
+  position:absolute; inset:0; width:100%; height:100%; object-fit:contain;
+  background:#091327; z-index:2;
+}
+.photo.turn img {
+  max-width:calc(100cqh - 44px);
+  max-height:calc(100cqw - 44px);
+}
+.busy {
+  inset:auto auto 12px;
+  padding:7px 14px; border-radius:20px; z-index:3;
+  animation:wait-for-scan 0s 300ms backwards;
+}
+@keyframes wait-for-scan { from { visibility:hidden; } to { visibility:visible; } }
+.shutter:disabled { transform:scale(.92); }

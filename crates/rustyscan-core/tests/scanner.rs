@@ -208,3 +208,17 @@ fn warm_paper_lifts_midtones_without_clipping_whites() {
     assert!(r > 114 && r.abs_diff(b) < 10);
     assert_eq!(out[(220, 100)], WHITE);
 }
+
+#[test]
+fn reopening_rotations_preserves_pixels_and_crop_coordinates() {
+    let original = pattern(17);
+    let mut image = original.clone();
+    let mut corners = [[0.125, 0.25], [0.875, 0.125], [0.75, 0.875], [0.25, 0.75]];
+    let start = corners;
+    for turns in 1..=4 {
+        (image, corners) = rustyscan_core::rotate(&image, corners);
+        assert!(image == rustyscan_core::orient(original.clone(), turns));
+        assert!(rustyscan_core::adjust(&image, corners).is_some());
+    }
+    assert_eq!(corners, start);
+}

@@ -12,11 +12,8 @@ export function supportsPng() {
     }
 }
 
-export async function shareScan(url, name) {
-    const raw = atob(url.slice(url.indexOf(",") + 1));
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    const file = new File([bytes], name, {type: "image/png"});
+export async function shareScan(blob, name) {
+    const file = new File([blob], name, {type: "image/png"});
     if (!navigator.canShare({files: [file]})) throw new Error("Unsupported file");
     try {
         await navigator.share({files: [file]});
@@ -29,7 +26,7 @@ extern "C" {
     #[wasm_bindgen(js_name = supportsPng)]
     pub fn supported() -> bool;
     #[wasm_bindgen(js_name = shareScan)]
-    pub fn open(url: &str, name: &str) -> js_sys::Promise;
+    pub fn open(blob: &web_sys::Blob, name: &str) -> js_sys::Promise;
 }
 
 pub fn filename() -> String {

@@ -22,16 +22,16 @@ fn sample(img: &RgbaImage, p: Point) -> Option<([f32; 3], f32)> {
 
 use image::{GrayImage, Luma};
 
-pub struct View<'a> {
-    image: &'a RgbaImage,
+pub struct View {
+    image: RgbaImage,
     flow: Flow,
     scale: Point,
     mask: GrayImage,
     offset: f32,
 }
 
-impl<'a> View<'a> {
-    pub fn new(image: &'a RgbaImage, flow: Flow, base: &GrayImage, next: &GrayImage) -> Self {
+impl View {
+    pub fn new(image: RgbaImage, flow: Flow, base: &GrayImage, next: &GrayImage) -> Self {
         let (w, h) = base.dimensions();
         let scale = Point::new(
             image.width() as f32 / w as f32,
@@ -93,7 +93,7 @@ pub fn blend(reference: &mut RgbaImage, views: &[View], scale: Point) {
                 continue;
             }
             let position = view.flow.at(p).component_mul(&view.scale);
-            if let Some((rgb, edge)) = sample(view.image, position) {
+            if let Some((rgb, edge)) = sample(&view.image, position) {
                 let color = rgb.map(|v| (v + view.offset).clamp(0., 255.));
                 let light = 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2];
                 let weight = strength * edge * (-light / 15.).exp();

@@ -2,6 +2,7 @@
 mod camera;
 mod capture;
 mod gallery;
+mod processor;
 mod share;
 use gallery::{Gallery, Photo};
 use rustyscan_core::FULL;
@@ -16,7 +17,9 @@ use web_sys::{
 };
 
 fn main() {
-    leptos::mount::mount_to_body(Camera);
+    if web_sys::window().is_some() {
+        leptos::mount::mount_to_body(Camera);
+    }
 }
 
 async fn open_camera() -> Result<MediaStream, JsValue> {
@@ -59,10 +62,13 @@ fn Camera() -> impl IntoView {
     let error = RwSignal::new("");
 
     let guided = RwSignal::new(false);
-    let frames = StoredValue::new_local(Vec::new());
+    let export = StoredValue::new_local(None::<web_sys::Blob>);
+    let draft = RwSignal::new(String::new());
+    let turning = RwSignal::new(0u8);
+    let saving = RwSignal::new(false);
     let gallery = RwSignal::new(Gallery::default());
     let sequence = StoredValue::new(0usize);
-    let selected = RwSignal::new(None::<Photo>);
+    let selected = RwSignal::new_local(None::<Photo>);
     let confirming = RwSignal::new(false);
     let count = RwSignal::new(0usize);
     let preview = RwSignal::new(String::new());
@@ -90,8 +96,18 @@ fn Camera() -> impl IntoView {
             on_cleanup(move || timer.clear());
         }
     });
+    let release = move || {
+        for url in [preview.get_untracked(), original.get_untracked()] {
+            if !url.is_empty() {
+                let _ = web_sys::Url::revoke_object_url(&url);
+            }
+        }
+        export.set_value(None);
+    };
     let reset = move || {
-        frames.update_value(|v| v.clear());
+        processor::discard();
+        camera::take_preview();
+        release();
         selected.set(None);
         confirming.set(false);
         count.set(0);
@@ -122,6 +138,7 @@ fn Camera() -> impl IntoView {
         if pending.get() {
             return;
         }
+        processor::warm();
         pending.set(true);
         error.set("");
         leptos::task::spawn_local(async move {
@@ -147,8 +164,11 @@ fn Camera() -> impl IntoView {
 
     let can_share = share::supported();
     let share_scan = move |_| {
+        let Some(blob) = export.get_value() else {
+            return;
+        };
         error.set("");
-        let promise = preview.with_untracked(|url| share::open(url, &share::filename()));
+        let promise = share::open(&blob, &share::filename());
         leptos::task::spawn_local(async move {
             if JsFuture::from(promise).await.is_err() {
                 error.set("Couldn’t share this image. Try Download PNG instead.");
@@ -156,136 +176,129 @@ fn Camera() -> impl IntoView {
         });
     };
     let dimensions = RwSignal::new((0, 0));
-    let display = move |photo: Photo, url: String| {
-        selected.set(Some(photo));
+    let display = move |id,
+                        turns,
+                        status: String,
+                        output: processor::Output,
+                        store: bool|
+          -> Result<(), JsValue> {
+        let url = web_sys::Url::create_object_url_with_blob(&output.png)?;
+        let editor = web_sys::Url::create_object_url_with_blob(&output.editor)?;
+        let photo = Photo {
+            id,
+            turns,
+            status,
+            source: output.source,
+            corners: output.corners,
+        };
+        release();
+        selected.set(Some(photo.clone()));
+        export.set_value(Some(output.png));
+        dimensions.set(output.dimensions);
         preview.set(url);
-        original.set(String::new());
+        original.set(editor);
         editing.set(false);
         confirming.set(false);
         error.set("");
-    };
-    let commit = move |photo: Photo, image: &rustyscan_core::RgbaImage| -> Result<(), JsValue> {
-        let url = capture::png(image)?;
-        dimensions.set(image.dimensions());
-        let thumb = capture::thumbnail(image)?;
-        busy.set(true);
-        leptos::task::spawn_local(async move {
-            let mut next = gallery.get_untracked();
-            let stored = next.store(&photo, thumb).await.is_ok();
-            if stored {
-                gallery.set(next);
-            }
-            display(photo, url);
-            if !stored {
-                error.set("Gallery unavailable or full. Export this scan before leaving it. Earlier scans are unchanged.");
-            }
-            busy.set(false);
-        });
-        Ok(())
-    };
-    let prepare = move || {
-        busy.set(true);
-        error.set("");
-        request_animation_frame(move || {
-            request_animation_frame(move || {
-                let shots = frames.try_update_value(std::mem::take).unwrap_or_default();
-                let result = rustyscan_core::scan_frames(shots)
-                    .ok_or(JsValue::NULL)
-                    .and_then(|scan| {
-                        let status = if scan.aligned > 0 {
-                            format!("Glare reduction · {} shots combined", scan.aligned + 1)
-                        } else if guided.get() {
-                            "Shots didn’t line up. Using the first photo.".into()
-                        } else if scan.cropped {
-                            "Auto-cropped".into()
-                        } else {
-                            "Scan preview".into()
-                        };
-                        let id = sequence
-                            .try_update_value(|n| {
-                                *n += 1;
-                                *n
-                            })
-                            .unwrap();
-                        let output = std::sync::Arc::new(scan.image);
-                        let source = scan
-                            .uncropped
-                            .map(std::sync::Arc::new)
-                            .unwrap_or_else(|| output.clone());
-                        commit(
-                            Photo {
-                                id,
-                                source,
-                                corners: scan.corners,
-
-                                status,
-                            },
-                            &output,
-                        )
-                    });
-                if result.is_err() {
-                    error.set("Couldn’t prepare the image. Try again.");
-                    busy.set(false);
+        if store {
+            saving.set(true);
+            leptos::task::spawn_local(async move {
+                let mut next = gallery.get_untracked();
+                if next.store(&photo, output.thumb).await.is_ok() {
+                    gallery.set(next);
                 } else {
-                    close();
+                    error.set("Gallery unavailable or full. Export this scan before leaving it. Earlier scans are unchanged.");
                 }
-                count.set(0);
-            })
-        });
+                saving.set(false);
+            });
+        }
+        Ok(())
     };
     let edit = move |_| {
         let Some(photo) = selected.get() else { return };
-        match capture::png(&photo.source) {
-            Ok(url) => {
-                bounds.set(photo.corners);
-                original.set(url);
-                editing.set(true);
-                error.set("");
-            }
-            Err(_) => error.set("Couldn’t open the full image."),
-        }
+        bounds.set(photo.corners);
+        editing.set(true);
+        error.set("");
     };
     let update = move |rotate: bool| {
         let Some(mut photo) = selected.get() else {
             return;
         };
         if rotate {
-            let (source, corners) = rustyscan_core::rotate(&photo.source, photo.corners);
-            photo.source = source.into();
-            photo.corners = corners;
+            turning.update(|turns| *turns = (*turns % 4) + 1);
+            if busy.get() {
+                return;
+            }
         } else {
+            if bounds.get() == photo.corners {
+                editing.set(false);
+                return;
+            }
             photo.corners = bounds.get();
             photo.status = "Scan preview".into();
+            draft.set(processor::crop_preview(photo.corners.as_flattened()));
         }
-        match photo.render() {
-            Ok(image) => {
-                if commit(photo, &image).is_err() {
-                    error.set("Couldn’t save that edit.");
+        busy.set(true);
+        leptos::task::spawn_local(async move {
+            // Collapse quick repeated taps into the latest requested orientation.
+            loop {
+                let turns = turning.get() % 4;
+                if rotate && turns == 0 {
+                    break;
                 }
+                let mut points = photo.corners;
+                for _ in 0..turns {
+                    points = rustyscan_core::rotate_corners(points);
+                }
+                let orientation = (photo.turns + turns) % 4;
+                let job = processor::render(&photo.source, points.as_flattened(), orientation);
+                let result = processor::result(job).await;
+                if turns != turning.get() % 4 {
+                    continue;
+                }
+                if result
+                    .and_then(|output| {
+                        display(photo.id, orientation, photo.status.clone(), output, true)
+                    })
+                    .is_err()
+                {
+                    error.set(if rotate {
+                        "Couldn’t rotate this scan."
+                    } else {
+                        "Couldn’t apply the crop. Check the corners and try again."
+                    });
+                }
+                break;
             }
-            _ => error.set("Keep all four corners apart and avoid crossing the edges."),
-        }
+            draft.set(String::new());
+            turning.set(0);
+            busy.set(false);
+        });
     };
     let open = move |id| {
         let Some(entry) = gallery.with(|g| g.items.iter().find(|p| p.id == id).cloned()) else {
             return;
         };
+        draft.set(entry.thumb.as_ref().clone());
         busy.set(true);
         leptos::task::spawn_local(async move {
-            let result = entry.open().await.and_then(|photo| {
-                let image = photo.render()?;
-                let url = capture::png(&image)?;
-                dimensions.set(image.dimensions());
-                Ok((photo, url))
-            });
-            match result {
-                Ok((photo, url)) => {
-                    close();
-                    reset();
-                    display(photo, url);
-                }
-                Err(_) => error.set("Couldn’t open this scan."),
+            let result = async {
+                let photo = entry.open().await?;
+                let output = processor::result(processor::render(
+                    &photo.source,
+                    photo.corners.as_flattened(),
+                    photo.turns,
+                ))
+                .await?;
+                display(photo.id, photo.turns, photo.status, output, false)
             }
+            .await;
+            if result.is_ok() {
+                close();
+            } else {
+                error.set("Couldn’t open this scan.");
+            }
+            draft.set(String::new());
             busy.set(false);
         });
     };
@@ -323,23 +336,48 @@ fn Camera() -> impl IntoView {
         capturing.set(true);
         error.set("");
         leptos::task::spawn_local(async move {
-            let result = camera::pixels(promise).await;
+            let frame = JsFuture::from(promise).await;
             capturing.set(false);
-            match result {
-                Ok(frame) => {
-                    frames.update_value(|v| v.push(frame));
-                    if !guided.get() || count.get() == 4 {
-                        prepare();
+            let Ok(frame) = frame else {
+                busy.set(false);
+                error.set("Couldn’t capture this shot. Try again.");
+                return;
+            };
+            let last = !guided.get() || count.get() == 4;
+            let job = processor::submit(frame, count.get() == 0, last);
+            if last {
+                draft.set(camera::take_preview());
+                let result = processor::result(job).await.and_then(|output| {
+                    let status = if output.aligned > 0 {
+                        format!("Glare reduction · {} shots combined", output.aligned + 1)
+                    } else if guided.get() {
+                        "Shots didn’t line up. Using the first photo.".into()
+                    } else if output.corners != FULL {
+                        "Auto-cropped".into()
                     } else {
-                        count.update(|n| *n += 1);
-                        busy.set(false);
-                    }
+                        "Scan preview".into()
+                    };
+                    let id = sequence
+                        .try_update_value(|n| {
+                            *n += 1;
+                            *n
+                        })
+                        .unwrap();
+                    display(id, 0, status, output, true)
+                });
+                if result.is_ok() {
+                    close();
+                } else {
+                    error.set("Couldn’t prepare the image. Try again.");
                 }
-                Err(_) => {
-                    busy.set(false);
-                    error.set("Couldn’t capture this shot. Try again.");
-                }
+                draft.set(String::new());
+                count.set(0);
+            } else if JsFuture::from(job).await.is_ok() {
+                count.update(|n| *n += 1);
+            } else {
+                error.set("Couldn’t capture this shot. Try again.");
             }
+            busy.set(false);
         });
     };
     let shoot = move |_| {
@@ -357,6 +395,9 @@ fn Camera() -> impl IntoView {
     let area = NodeRef::<leptos::html::Div>::new();
     let drag = RwSignal::new(None::<(i32, usize)>);
     let move_corner = move |event: web_sys::PointerEvent| {
+        if busy.get() {
+            return;
+        }
         let Some((id, i)) = drag.get() else { return };
         if id != event.pointer_id() {
             return;
@@ -366,10 +407,16 @@ fn Camera() -> impl IntoView {
         let py = (event.client_y() as f64 - rect.top()) / rect.height();
         bounds.update(|b| b[i] = [px.clamp(0., 1.), py.clamp(0., 1.)]);
     };
-    let hint = move || match count.get() {
-        0 if guided.get() => "Keep the whole print in view for all five shots.".to_string(),
-        0 => "Fit the whole photo inside the frame.".to_string(),
-        n => format!("Move toward the {} and tap the shutter.", POSITIONS[n - 1]),
+    let hint = move || {
+        if !draft.with(String::is_empty) {
+            "Finishing your scan…".into()
+        } else {
+            match count.get() {
+                0 if guided.get() => "Keep the whole print in view for all five shots.".to_string(),
+                0 => "Fit the whole photo inside the frame.".to_string(),
+                n => format!("Move toward the {} and tap the shutter.", POSITIONS[n - 1]),
+            }
+        }
     };
 
     view! {
@@ -400,7 +447,7 @@ fn Camera() -> impl IntoView {
                     </Show>
                 </div>
                 <Show when=reviewing>
-                    <div class="photo" node_ref=area on:pointermove=move_corner
+                    <div class="photo" class:turn=move || turning.get()%2==1 style:transform=move ||format!("rotate({}deg)",90*u16::from(turning.get()%4)) node_ref=area on:pointermove=move_corner
                         on:lostpointercapture=move |_| drag.set(None)>
                         <img src=move || if editing.get() {original.get()} else {preview.get()} alt="Scanned photo"/>
                         <Show when=move || editing.get()>
@@ -427,7 +474,10 @@ fn Camera() -> impl IntoView {
                         </Show>
                     </div>
                 </Show>
-                <Show when=move || busy.get()>
+                <Show when=move || !draft.with(String::is_empty)>
+                    <img class="draft" src=draft alt="Scan preview"/>
+                </Show>
+                <Show when=move || busy.get() && turning.get()==0>
                     <div class="busy" role="status">{move ||if capturing.get() {"Hold still…"} else {"Processing scan…"}}</div>
                 </Show>
                 <div class="guides" aria-hidden="true"></div>
@@ -464,7 +514,7 @@ fn Camera() -> impl IntoView {
             </Show>
             <Show when=reviewing>
                 <div class="hint" role="status">{summary}</div>
-                <Show when=move || !editing.get() && !busy.get()>
+                <Show when=move || !editing.get() && (!busy.get() || turning.get()!=0)>
                     <Show when=move || confirming.get()>
                         <div class="actions confirm">
                             <button class="quiet" on:click=move |_|confirming.set(false)>"Cancel"</button>
@@ -473,26 +523,26 @@ fn Camera() -> impl IntoView {
                     </Show>
                     <Show when=move || !confirming.get()>
                     <div class="actions review-tools">
-                        <button class="quiet rotate" on:click=move |_|update(true)>"Rotate"</button>
-                        <button class="quiet adjust" on:click=edit>"Adjust corners"</button>
-                        <button class="quiet remove" on:click=move |_|confirming.set(true)>"Delete"</button>
+                        <button class="quiet rotate" disabled=move || saving.get() on:click=move |_|update(true)>"Rotate"</button>
+                        <button class="quiet adjust" disabled=move || saving.get() || busy.get() on:click=edit>"Adjust corners"</button>
+                        <button class="quiet remove" disabled=move || saving.get() || busy.get() on:click=move |_|confirming.set(true)>"Delete"</button>
                     </div>
                     <div class="exports">
-                    <button class="quiet next" on:click=move |e| {reset();toggle(e);}>"New scan"</button>
+                    <button class="quiet next" disabled=move || saving.get() || busy.get() on:click=move |e| {reset();toggle(e);}>"New scan"</button>
                     {can_share.then(||view!{
-                        <button class="save share" on:click=share_scan>"Save or share"</button>
+                        <button class="save share" disabled=move || busy.get() on:click=share_scan>"Save or share"</button>
                     })}
                     <a class=if can_share {"download"} else {"save"} on:click=move |event| {
                             if let Some(link)=event.target().and_then(|e|e.dyn_into::<web_sys::Element>().ok()){
                                 let _=link.set_attribute("download",&share::filename());
                             }
-                        } download="RustyScan.png" href=move || preview.get()>"Download PNG"</a>
+                        } download="RustyScan.png" href=move || (!busy.get()).then(||preview.get())>{move ||if turning.get()!=0 {"Preparing PNG…"} else {"Download PNG"}}</a>
                     </div>
                     </Show>
                 </Show>
                 <Show when=move || editing.get()>
                     <div class="actions">
-                        <button class="quiet" disabled=move || busy.get() on:click=move |_| {editing.set(false);original.set(String::new());error.set("");}>"Cancel"</button>
+                        <button class="quiet" disabled=move || busy.get() on:click=move |_| {editing.set(false);error.set("");}>"Cancel"</button>
                         <button class="quiet" disabled=move || busy.get() on:click=move |_| bounds.set(FULL)>"Reset"</button>
                         <button disabled=move || busy.get() on:click=move |_| update(false)>"Apply"</button>
                     </div>
@@ -501,14 +551,14 @@ fn Camera() -> impl IntoView {
             <Show when=move || live.get() || reviewing()>
                 <div role="alert">{error}</div>
             </Show>
-            <Show when=move || !editing.get() && !busy.get() && !pending.get() && count.get()==0 && gallery.with(|g|!g.items.is_empty())>
+            <Show when=move || !editing.get() && !pending.get() && count.get()==0 && gallery.with(|g|!g.items.is_empty())>
                 <aside aria-label="Session scans">
                     <strong>{move ||gallery.with(|g|format!("This session · {}",g.items.len()))}</strong>
                     <div class="strip">
                         {move || gallery.with(|g|g.items.iter().rev().map(|photo|{
                             let id=photo.id;
                             view!{
-                                <button class="thumb" aria-pressed=move ||selected.with(|p|p.as_ref().is_some_and(|p|p.id==id)).to_string()
+                                <button class="thumb" disabled=move || busy.get() || saving.get() aria-pressed=move ||selected.with(|p|p.as_ref().is_some_and(|p|p.id==id)).to_string()
                                     on:click=move |_|open(id)>
                                     <img src=photo.thumb.as_ref().clone() alt=format!("Scan {id}")/>
                                 </button>

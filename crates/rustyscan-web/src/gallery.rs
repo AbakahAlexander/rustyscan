@@ -1,6 +1,6 @@
 //! Keep thumbnails and editing details in memory. Load pixels only for the active scan.
-use crate::{camera, capture};
-use rustyscan_core::{adjust, Corners, RgbaImage};
+
+use rustyscan_core::Corners;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -9,7 +9,7 @@ const LIMIT: usize = 256 * 1024 * 1024;
 
 #[wasm_bindgen(module = "/src/storage.js")]
 extern "C" {
-    fn encode(canvas: web_sys::HtmlCanvasElement) -> js_sys::Promise;
+
     fn save(id: usize, blob: JsValue, removed: &[u32]) -> js_sys::Promise;
     fn load(id: usize) -> js_sys::Promise;
 }
@@ -17,15 +17,10 @@ extern "C" {
 #[derive(Clone)]
 pub struct Photo {
     pub id: usize,
-    pub source: Arc<RgbaImage>,
+    pub source: web_sys::Blob,
+    pub turns: u8,
     pub corners: Corners,
     pub status: String,
-}
-
-impl Photo {
-    pub fn render(&self) -> Result<RgbaImage, JsValue> {
-        adjust(&self.source, self.corners).ok_or(JsValue::NULL)
-    }
 }
 
 #[derive(Clone)]
@@ -33,6 +28,7 @@ pub struct Entry {
     pub id: usize,
     pub thumb: Arc<String>,
     corners: Corners,
+    turns: u8,
     status: String,
     bytes: usize,
 }
@@ -41,7 +37,8 @@ impl Entry {
     pub async fn open(self) -> Result<Photo, JsValue> {
         Ok(Photo {
             id: self.id,
-            source: camera::pixels(load(self.id)).await?.into(),
+            source: JsFuture::from(load(self.id)).await?.dyn_into()?,
+            turns: self.turns,
             corners: self.corners,
             status: self.status,
         })
@@ -56,9 +53,8 @@ pub struct Gallery {
 
 impl Gallery {
     pub async fn store(&mut self, photo: &Photo, thumb: String) -> Result<(), JsValue> {
-        let blob = JsFuture::from(encode(capture::to_canvas(&photo.source)?))
-            .await?
-            .dyn_into::<web_sys::Blob>()?;
+        let blob = photo.source.clone();
+        let existing = self.items.iter().any(|entry| entry.id == photo.id);
         let bytes = blob.size() as usize + thumb.len();
         if bytes > LIMIT {
             return Err(JsValue::NULL);
@@ -69,11 +65,20 @@ impl Gallery {
                 thumb: thumb.into(),
                 status: photo.status.clone(),
                 corners: photo.corners,
+                turns: photo.turns,
                 bytes,
             },
             LIMIT,
         );
-        JsFuture::from(save(photo.id, blob.into(), &removed)).await?;
+        // Rotation and corner edits change metadata only.
+        if !existing || !removed.is_empty() {
+            JsFuture::from(save(
+                photo.id,
+                if existing { JsValue::NULL } else { blob.into() },
+                &removed,
+            ))
+            .await?;
+        }
         Ok(())
     }
 
@@ -111,6 +116,7 @@ mod tests {
             id,
             bytes,
             corners: rustyscan_core::FULL,
+            turns: 0,
             thumb: Default::default(),
             status: String::new(),
         };
