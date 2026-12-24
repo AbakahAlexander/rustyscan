@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  ⭐ If you find RustyScan useful, consider <a href="https://github.com/AbakahAlexander/rustyscan">giving it a star on GitHub</a>.
+  ⭐ If you find RustyScan useful, consider giving it a star.
 </p>
 
 RustyScan is an open-source photo scanner built with Rust and WebAssembly. It detects the edges of a print, straightens the image and exports a PNG. For glossy photos, it can combine five views to reduce reflections.
