@@ -1,0 +1,52 @@
+# Test RustyScan and publish the web app to GitHub Pages after changes to main.
+name: Deploy RustyScan
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Rust for the browser
+        run: |
+          rustup default stable
+          rustup target add wasm32-unknown-unknown
+      - name: Test the scanner and gallery
+        run: cargo test --workspace --locked --release
+      - name: Install Trunk
+        run: cargo install trunk --version 0.22.3 --locked
+      - name: Build the website
+        working-directory: crates/rustyscan-web
+        # GitHub hosts this project under its repository name.
+        run: trunk build --release --locked --public-url /rustyscan/
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: crates/rustyscan-web/dist
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish the website
+        id: deployment
+        uses: actions/deploy-pages@v4

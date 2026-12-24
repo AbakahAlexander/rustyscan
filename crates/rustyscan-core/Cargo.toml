@@ -1,0 +1,13 @@
+# Share the scanner between the web app and native tests without browser APIs.
+[package]
+name = "rustyscan-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+image = { version = "0.25", default-features = false }
+imageproc = { version = "0.25", default-features = false }
+nalgebra = { version = "0.32", default-features = false, features = ["std"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }

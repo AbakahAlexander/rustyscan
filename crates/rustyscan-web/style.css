@@ -119,7 +119,6 @@ section { container-type: size; }
 .shutter:active { scale:.94; }
 .photo img { max-width:calc(100cqw - 44px); max-height:calc(100cqh - 44px); }
 .photo { touch-action:none; user-select:none; }
-.crop { position:absolute; border:2px solid white; box-shadow:0 0 0 100vmax #0008; }
 .handle { background:#205cdb; margin:0; padding:0; cursor:grab; touch-action:none; }
 .busy { position:absolute; inset:0; display:grid; place-content:center; background:#0b1932da; }
 [role=alert] { color:#982e19; font-size:14px; }
@@ -133,7 +132,7 @@ main:has(.live,.review) h1 { margin-bottom:14px; }
 }
 
 /* Keep saving within reach on short phone screens. */
-.actions.review-tools { grid-template-columns:1fr 1fr; margin:0; }
+.actions.review-tools { grid-template-columns:1fr 1.6fr 1fr; margin:0; }
 .save { display:block; margin:0 0 14px; }
 .save:hover { background:#1646b3; }
 .mode { display:flex; align-items:center; justify-content:space-between; margin-top:10px; font-size:15px; font-weight:600; }
@@ -147,4 +146,23 @@ main:has(.live,.review) h1 { margin-bottom:14px; }
 section:is(.live,.review) { height:clamp(160px,calc(100svh - 275px),540px); }
 @media (max-height:520px) {
   section:is(.live,.review) { height:calc(100svh - 192px); min-height:120px; }
+}
+.outline { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; color:#8ed5ff; filter:drop-shadow(0 1px 2px #102443); }
+
+/* Keep corner handles over the full print and gallery previews below the tools. */
+.corners { position:absolute; inset:0; }
+.corners polygon { fill:#205cdb18; stroke:white; stroke-width:2; }
+.exports, .actions.confirm { display:grid; grid-template-columns:1fr 1.35fr; gap:8px; margin:4px 0 12px; }
+.exports .save { margin:0; }
+.next { background:#e1ecff; }
+.quiet.remove { color:#ac3434; }
+.delete { background:#ac3434; }
+aside { text-align:left; margin:12px 0; font-size:14px; }
+aside small, aside [role=status] { color:#50627d; font-size:12px; }
+.strip { display:flex; gap:8px; overflow-x:auto; padding:7px 0; }
+.thumb { flex:none; width:62px; height:62px; background:white; padding:2px; margin:0; border:2px solid transparent; border-radius:12px; }
+.thumb[aria-pressed=true] { border-color:#205cdb; }
+.thumb img { width:100%; height:100%; object-fit:cover; border-radius:8px; }
+@media (min-height:600px) {
+  main:has(aside) section:is(.live,.review) { height:clamp(225px,calc(100svh - 420px),490px); }
 }

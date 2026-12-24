@@ -1,6 +1,8 @@
 //! Save a single scan or try the five-shot glare removal guide.
 mod capture;
-use capture::FULL;
+mod gallery;
+use gallery::{Gallery, Photo};
+use rustyscan_core::FULL;
 
 const POSITIONS: [&str; 4] = ["top left", "top right", "bottom right", "bottom left"];
 
@@ -53,21 +55,44 @@ fn Camera() -> impl IntoView {
 
     let guided = RwSignal::new(false);
     let frames = StoredValue::new_local(Vec::new());
+    let gallery = RwSignal::new(Gallery::default());
+    let sequence = StoredValue::new(0usize);
+    let selected = RwSignal::new(None::<Photo>);
+    let confirming = RwSignal::new(false);
     let count = RwSignal::new(0usize);
     let preview = RwSignal::new(String::new());
     let original = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let editing = RwSignal::new(false);
     let bounds = RwSignal::new(FULL);
-    let applied = RwSignal::new(FULL);
+
     let reviewing = move || !preview.with(String::is_empty);
+    let outline = RwSignal::new(None::<String>);
+    Effect::new(move |_| {
+        if !live.get() {
+            outline.set(None);
+            return;
+        }
+        if let Ok(timer) = set_interval_with_handle(
+            move || {
+                if !busy.get_untracked() {
+                    outline.set(video.get_untracked().and_then(|v| capture::outline(&v)));
+                }
+            },
+            std::time::Duration::from_millis(450),
+        ) {
+            on_cleanup(move || timer.clear());
+        }
+    });
     let reset = move || {
         frames.update_value(|v| v.clear());
+        selected.set(None);
+        confirming.set(false);
         count.set(0);
         original.set(String::new());
         preview.set(String::new());
         editing.set(false);
-        applied.set(FULL);
+
         bounds.set(FULL);
         error.set("");
     };
@@ -114,35 +139,134 @@ fn Camera() -> impl IntoView {
         });
     };
 
-    let prepare = move |crop| {
+    let display = move |photo: Photo, url: String| {
+        selected.set(Some(photo));
+        preview.set(url);
+        original.set(String::new());
+        editing.set(false);
+        confirming.set(false);
+        error.set("");
+    };
+    let commit = move |photo: Photo, image: &rustyscan_core::RgbaImage| -> Result<(), JsValue> {
+        let url = capture::png(image)?;
+        gallery
+            .try_update(|g| g.store(photo.clone(), image))
+            .unwrap()?;
+        display(photo, url);
+        Ok(())
+    };
+    let prepare = move || {
         busy.set(true);
         error.set("");
-        // Give the browser a chance to paint the busy state before encoding.
         request_animation_frame(move || {
             request_animation_frame(move || {
-                // Until alignment and glare removal exist, export only the reference.
-                let result = frames.with_value(|v| capture::png(&v[0], crop));
-                match result {
-                    Ok(url) => {
-                        if !reviewing() {
-                            original.set(url.clone());
-                            close();
-                            frames.update_value(|v| v.truncate(1));
-                        }
-                        preview.set(url);
-                        applied.set(crop);
-                        editing.set(false);
-                    }
-                    Err(_) => {
-                        error.set("Couldn’t prepare the image. Try again.");
-                        if live.get() {
-                            frames.update_value(|v| v.truncate(count.get()));
-                        }
-                    }
+                let result = frames.with_value(|v| capture::process(v)).and_then(|scan| {
+                    let status = if scan.aligned > 0 {
+                        format!("Glare reduction · {} shots combined", scan.aligned + 1)
+                    } else if guided.get() {
+                        "Shots didn’t line up. Using the first photo.".into()
+                    } else if scan.cropped {
+                        "Auto-cropped".into()
+                    } else {
+                        "Scan preview".into()
+                    };
+                    let id = sequence
+                        .try_update_value(|n| {
+                            *n += 1;
+                            *n
+                        })
+                        .unwrap();
+                    let source = scan.uncropped.unwrap_or_else(|| scan.image.clone());
+                    commit(
+                        Photo {
+                            id,
+                            source: source.into(),
+                            corners: scan.corners,
+                            thumb: String::new(),
+                            status,
+                        },
+                        &scan.image,
+                    )
+                });
+                if let Err(reason) = result {
+                    error.set(
+                        if reason.as_string().as_deref() == Some("Scan exceeds session capacity") {
+                            "This scan exceeds the 64 MiB session limit."
+                        } else {
+                            "Couldn’t prepare the image. Try again."
+                        },
+                    );
+                    frames.update_value(|v| v.truncate(count.get()));
+                } else {
+                    close();
+                    frames.update_value(|v| v.clear());
+                    count.set(0);
                 }
                 busy.set(false);
             })
         });
+    };
+    let edit = move |_| {
+        let Some(photo) = selected.get() else { return };
+        match capture::png(&photo.source) {
+            Ok(url) => {
+                bounds.set(photo.corners);
+                original.set(url);
+                editing.set(true);
+                error.set("");
+            }
+            Err(_) => error.set("Couldn’t open the full image."),
+        }
+    };
+    let update = move |rotate: bool| {
+        let Some(mut photo) = selected.get() else {
+            return;
+        };
+        if rotate {
+            let (source, corners) = rustyscan_core::rotate(&photo.source, photo.corners);
+            photo.source = source.into();
+            photo.corners = corners;
+        } else {
+            photo.corners = bounds.get();
+            photo.status = "Scan preview".into();
+        }
+        match photo.render() {
+            Ok(image) => {
+                if commit(photo, &image).is_err() {
+                    error.set("Couldn’t save that edit.");
+                }
+            }
+            _ => error.set("Keep all four corners apart and avoid crossing the edges."),
+        }
+    };
+    let open = move |id| {
+        let Some(photo) = gallery.with(|g| g.items.iter().find(|p| p.id == id).cloned()) else {
+            return;
+        };
+        match photo.render().and_then(|img| capture::png(&img)) {
+            Ok(url) => {
+                close();
+                reset();
+                display(photo, url);
+            }
+            Err(_) => error.set("Couldn’t open this scan."),
+        }
+    };
+    let delete = move |_| {
+        if let Some(photo) = selected.get() {
+            gallery.update(|g| {
+                g.items.retain(|p| p.id != photo.id);
+                g.evicted = 0;
+            });
+            reset();
+        }
+    };
+    let summary = move || {
+        if editing.get() {
+            "Drag each corner to the edge of the print.".to_string()
+        } else {
+            selected.with(|p| p.as_ref().map(|p| p.status.clone()).unwrap_or_default())
+        }
     };
 
     let shoot = move |_| {
@@ -159,7 +283,7 @@ fn Camera() -> impl IntoView {
                 error.set("");
                 frames.update_value(|v| v.push(frame));
                 if !guided.get() || count.get() == 4 {
-                    prepare(FULL);
+                    prepare();
                 } else {
                     count.update(|n| *n += 1);
                 }
@@ -169,30 +293,19 @@ fn Camera() -> impl IntoView {
     };
 
     let area = NodeRef::<leptos::html::Div>::new();
-    let drag = RwSignal::new(None::<(i32, usize, usize)>);
+    let drag = RwSignal::new(None::<(i32, usize)>);
     let move_corner = move |event: web_sys::PointerEvent| {
-        let Some((id, x, y)) = drag.get() else { return };
+        let Some((id, i)) = drag.get() else { return };
         if id != event.pointer_id() {
             return;
         }
         let rect = area.get().unwrap().get_bounding_client_rect();
         let px = (event.client_x() as f64 - rect.left()) / rect.width();
         let py = (event.client_y() as f64 - rect.top()) / rect.height();
-        bounds.update(|b| {
-            b[x] = if x == 0 {
-                px.clamp(0., b[2] - 0.15)
-            } else {
-                px.clamp(b[0] + 0.15, 1.)
-            };
-            b[y] = if y == 1 {
-                py.clamp(0., b[3] - 0.15)
-            } else {
-                py.clamp(b[1] + 0.15, 1.)
-            };
-        });
+        bounds.update(|b| b[i] = [px.clamp(0., 1.), py.clamp(0., 1.)]);
     };
     let hint = move || match count.get() {
-        0 if guided.get() => "Five-shot demo. Only the first shot is saved.".to_string(),
+        0 if guided.get() => "Keep the whole print in view for all five shots.".to_string(),
         0 => "Fit the whole photo inside the frame.".to_string(),
         n => format!("Move toward the {} and tap the shutter.", POSITIONS[n - 1]),
     };
@@ -209,8 +322,13 @@ fn Camera() -> impl IntoView {
             </h1>
             <section class:review=reviewing class:live=move || live.get() aria-label="Camera preview">
                 <div class="feed">
-                    <video node_ref=video muted playsinline aria-label="Live camera"></video>
-                    <div class="guides"></div>
+                    <video node_ref=video muted prop:muted=true playsinline aria-label="Live camera"></video>
+                    <Show when=move || outline.with(Option::is_none)>
+                        <div class="guides"></div>
+                    </Show>
+                    <svg class="outline" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                        <polygon points=move || outline.get().unwrap_or_default() vector-effect="non-scaling-stroke"/>
+                    </svg>
                     <Show when=move || count.get()!=0>
                         { (1..=4).map(|n| view! {
                             <span class=format!("target t{n}") class:active=move || count.get()==n class:done=move || count.get().gt(&n)>
@@ -222,25 +340,25 @@ fn Camera() -> impl IntoView {
                 <Show when=reviewing>
                     <div class="photo" node_ref=area on:pointermove=move_corner
                         on:lostpointercapture=move |_| drag.set(None)>
-                        <img src=move || if editing.get() {original.get()} else {preview.get()} alt="Reference photo"/>
+                        <img src=move || if editing.get() {original.get()} else {preview.get()} alt="Scanned photo"/>
                         <Show when=move || editing.get()>
-                            <div class="crop" style=move || {
-                                let [l,t,r,b]=bounds.get();
-                                format!("inset:{}% {}% {}% {}%",100.*t,100.*(1.-r),100.*(1.-b),100.*l)
-                            }>
-                                {[(0,1),(2,1),(2,3),(0,3)].into_iter().enumerate().map(|(i,(x,y))| view! {
-                                    <button class=format!("handle t{}",i+1) aria-label=format!("Adjust {} corner",POSITIONS[i])
+                            <div class="corners">
+                                <svg class="outline" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                                    <polygon points=move || bounds.get().map(|[x,y]|format!("{},{}",x*100.,y*100.)).join(" ") vector-effect="non-scaling-stroke"/>
+                                </svg>
+                                {(0..4).map(|i| view! {
+                                    <button class="handle" style=move || {let [x,y]=bounds.get()[i];format!("left:{}%;top:{}%",100.*x,100.*y)} aria-label=format!("Adjust {} corner",POSITIONS[i])
                                         on:pointerdown=move |ev| {
                                             let id=ev.pointer_id();
-                                            if area.get().unwrap().set_pointer_capture(id).is_ok(){ drag.set(Some((id,x,y))); }
+                                            if area.get().unwrap().set_pointer_capture(id).is_ok(){ drag.set(Some((id,i))); }
                                         }
                                         on:keydown=move |ev| {
                                             let (axis,d)=match ev.key().as_str(){
-                                                "ArrowLeft"=>(x,-0.01),"ArrowRight"=>(x,0.01),
-                                                "ArrowUp"=>(y,-0.01),"ArrowDown"=>(y,0.01),_=>return
+                                                "ArrowLeft"=>(0,-0.01),"ArrowRight"=>(0,0.01),
+                                                "ArrowUp"=>(1,-0.01),"ArrowDown"=>(1,0.01),_=>return
                                             };
                                             ev.prevent_default();
-                                            bounds.update(|b| b[axis]=if axis<2 {(b[axis]+d).clamp(0.,b[axis+2]-0.15)} else {(b[axis]+d).clamp(b[axis-2]+0.15,1.)});
+                                            bounds.update(|b| b[i][axis]=(b[i][axis]+d).clamp(0.,1.));
                                         }></button>
                                 }).collect_view()}
                             </div>
@@ -248,7 +366,7 @@ fn Camera() -> impl IntoView {
                     </div>
                 </Show>
                 <Show when=move || busy.get()>
-                    <div class="busy" role="status">"Preparing preview…"</div>
+                    <div class="busy" role="status">"Processing scan…"</div>
                 </Show>
                 <div class="guides" aria-hidden="true"></div>
                 <div class="prompt" role="status">
@@ -267,8 +385,8 @@ fn Camera() -> impl IntoView {
             </Show>
             <Show when=move || live.get()>
                 <div class="mode">
-                    <span>"Glare removal" <small>"Demo only"</small></span>
-                    <button class="switch" role="switch" aria-label="Glare removal demo"
+                    <span>"Glare removal" <small>"5 shots"</small></span>
+                    <button class="switch" role="switch" aria-label="Glare removal"
                         aria-checked=move || guided.get().to_string()
                         disabled=move || busy.get() || count.get()!=0
                         on:click=move |_| guided.update(|v| *v = !*v)>
@@ -283,24 +401,59 @@ fn Camera() -> impl IntoView {
                 </div>
             </Show>
             <Show when=reviewing>
-                <div class="hint">{move || if editing.get() {"Drag the corners to crop."} else if guided.get() {"First shot · Glare removal not applied"} else {"Scan preview"}}</div>
+                <div class="hint" role="status">{summary}</div>
                 <Show when=move || !editing.get()>
+                    <Show when=move || confirming.get()>
+                        <div class="actions confirm">
+                            <button class="quiet" on:click=move |_|confirming.set(false)>"Cancel"</button>
+                            <button class="delete" on:click=delete>"Delete scan?"</button>
+                        </div>
+                    </Show>
+                    <Show when=move || !confirming.get()>
                     <div class="actions review-tools">
-                        <button class="quiet" on:click=move |e| {reset(); toggle(e);}>"Retake"</button>
-                        <button class="quiet" on:click=move |_| {bounds.set(applied.get());editing.set(true);}>"Crop"</button>
+                        <button class="quiet rotate" on:click=move |_|update(true)>"Rotate"</button>
+                        <button class="quiet adjust" on:click=edit>"Adjust corners"</button>
+                        <button class="quiet remove" on:click=move |_|confirming.set(true)>"Delete"</button>
                     </div>
-                    <a class="save" download="RustyScan.png" href=move || preview.get()>"Save scan"</a>
+                    <div class="exports">
+                    <button class="quiet next" on:click=move |e| {reset();toggle(e);}>"New scan"</button>
+                    <a class="save" on:click=move |event| {
+                            let stamp=String::from(js_sys::Date::new_0().to_iso_string()).replace([':', '.'],"-");
+                            if let Some(link)=event.target().and_then(|e|e.dyn_into::<web_sys::Element>().ok()){
+                                let _=link.set_attribute("download",&format!("RustyScan-{stamp}.png"));
+                            }
+                        } download="" href=move || preview.get()>"Save scan"</a>
+                    </div>
+                    </Show>
                 </Show>
                 <Show when=move || editing.get()>
                     <div class="actions">
-                        <button class="quiet" disabled=move || busy.get() on:click=move |_| {editing.set(false);error.set("");}>"Cancel"</button>
+                        <button class="quiet" disabled=move || busy.get() on:click=move |_| {editing.set(false);original.set(String::new());error.set("");}>"Cancel"</button>
                         <button class="quiet" disabled=move || busy.get() on:click=move |_| bounds.set(FULL)>"Reset"</button>
-                        <button disabled=move || busy.get() on:click=move |_| prepare(bounds.get())>"Apply"</button>
+                        <button disabled=move || busy.get() on:click=move |_| update(false)>"Apply"</button>
                     </div>
                 </Show>
             </Show>
             <Show when=move || live.get() || reviewing()>
                 <div role="alert">{error}</div>
+            </Show>
+            <Show when=move || !editing.get() && !busy.get() && !pending.get() && count.get()==0 && gallery.with(|g|!g.items.is_empty())>
+                <aside aria-label="Session scans">
+                    <strong>{move ||gallery.with(|g|format!("This session · {}",g.items.len()))}</strong>
+                    <div class="strip">
+                        {move || gallery.with(|g|g.items.iter().rev().map(|photo|{
+                            let id=photo.id;
+                            view!{
+                                <button class="thumb" aria-pressed=move ||selected.with(|p|p.as_ref().is_some_and(|p|p.id==id)).to_string()
+                                    on:click=move |_|open(id)>
+                                    <img src=photo.thumb.clone() alt=format!("Scan {id}")/>
+                                </button>
+                            }
+                        }).collect_view())}
+                    </div>
+                    <small>"Cleared on reload or close. Oldest scans expire at 64 MiB."</small>
+                    <div role="status">{move ||gallery.with(|g|if g.evicted>0 {format!("Removed {} older {} to free space.",g.evicted,if g.evicted==1 {"scan"}else{"scans"})}else{String::new()})}</div>
+                </aside>
             </Show>
             <footer>
                 <svg viewBox="0 0 24 24" aria-hidden="true">
