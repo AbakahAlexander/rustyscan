@@ -1,0 +1,4 @@
+# Build the browser app from the repository root.
+[workspace]
+members = ["crates/rustyscan-web"]
+resolver = "2"
