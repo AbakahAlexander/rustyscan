@@ -1,0 +1,14 @@
+# Help contributors describe improvements from a user's perspective.
+name: Feature request
+description: Suggest an improvement to RustyScan.
+body:
+  - type: textarea
+    attributes:
+      label: What would you like to do?
+      description: Describe the problem you encounter when using RustyScan.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How should it work?
+      description: Explain what would make the task easier.

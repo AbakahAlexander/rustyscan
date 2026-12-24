@@ -1,0 +1,33 @@
+# Collect enough detail to reproduce a scanning problem.
+name: Bug report
+description: Report a problem with capture, processing, editing or export.
+body:
+  - type: markdown
+    attributes:
+      value: Reports are public. Only attach images you can share publicly.
+  - type: input
+    attributes:
+      label: Device, operating system and browser
+      placeholder: Include version numbers if available.
+  - type: dropdown
+    attributes:
+      label: Capture mode
+      options:
+        - Single photo
+        - Five shots with glare removal
+        - Both modes
+        - Not applicable
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What did you expect?
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: Include the exact error message if you saw one.
+    validations:
+      required: true
