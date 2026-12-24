@@ -1,6 +1,7 @@
 //! Save a single scan or try the five-shot glare removal guide.
 mod capture;
 mod gallery;
+mod share;
 use gallery::{Gallery, Photo};
 use rustyscan_core::FULL;
 
@@ -139,6 +140,16 @@ fn Camera() -> impl IntoView {
         });
     };
 
+    let can_share = share::supported();
+    let share_scan = move |_| {
+        error.set("");
+        let promise = preview.with_untracked(|url| share::open(url, &share::filename()));
+        leptos::task::spawn_local(async move {
+            if JsFuture::from(promise).await.is_err() {
+                error.set("Couldn’t share this image. Try Download PNG instead.");
+            }
+        });
+    };
     let display = move |photo: Photo, url: String| {
         selected.set(Some(photo));
         preview.set(url);
@@ -417,12 +428,14 @@ fn Camera() -> impl IntoView {
                     </div>
                     <div class="exports">
                     <button class="quiet next" on:click=move |e| {reset();toggle(e);}>"New scan"</button>
-                    <a class="save" on:click=move |event| {
-                            let stamp=String::from(js_sys::Date::new_0().to_iso_string()).replace([':', '.'],"-");
+                    {can_share.then(||view!{
+                        <button class="save share" on:click=share_scan>"Save or share"</button>
+                    })}
+                    <a class=if can_share {"download"} else {"save"} on:click=move |event| {
                             if let Some(link)=event.target().and_then(|e|e.dyn_into::<web_sys::Element>().ok()){
-                                let _=link.set_attribute("download",&format!("RustyScan-{stamp}.png"));
+                                let _=link.set_attribute("download",&share::filename());
                             }
-                        } download="" href=move || preview.get()>"Save scan"</a>
+                        } download="RustyScan.png" href=move || preview.get()>"Download PNG"</a>
                     </div>
                     </Show>
                 </Show>
