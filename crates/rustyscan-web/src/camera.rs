@@ -38,8 +38,8 @@ async function still(blob,first,video) {
     let ctx;
     try {
         const {width,height}=bitmap;
-        if(video && (width*height<video.videoWidth*video.videoHeight ||
-          (width>height)!==(video.videoWidth>video.videoHeight))) return null;
+        if(width*height<video.videoWidth*video.videoHeight ||
+          (width>height)!==(video.videoWidth>video.videoHeight)) return null;
         const [w,h]=size(width,height,first);
         ctx=surface(w,h);
         ctx.imageSmoothingQuality="high";
@@ -51,11 +51,6 @@ async function still(blob,first,video) {
     }
 }
 
-export async function cameraPhoto(input) {
-    const file=input.files[0];
-    input.value="";
-    return still(file,true,null);
-}
 
 export async function captureFrame(video,first) {
     const track=video.srcObject.getVideoTracks()[0];
@@ -95,8 +90,6 @@ export async function captureFrame(video,first) {
 extern "C" {
     #[wasm_bindgen(js_name=captureFrame)]
     pub fn snapshot(video: &HtmlVideoElement, first: bool) -> js_sys::Promise;
-    #[wasm_bindgen(js_name=cameraPhoto)]
-    pub fn photo(input: &web_sys::HtmlInputElement) -> js_sys::Promise;
 }
 
 pub async fn pixels(promise: js_sys::Promise) -> Result<rustyscan_core::RgbaImage, JsValue> {

@@ -426,14 +426,6 @@ fn Camera() -> impl IntoView {
                     {move || if pending.get() {"Opening…"} else if error.get().is_empty() {"Enable camera"} else {"Try again"}}
                 </button>
             </Show>
-            <Show when=move || !live.get() && !reviewing() && !busy.get() && !pending.get()>
-                <label class="device-photo">"Use device camera for a single photo"
-                    <input type="file" accept="image/*" capture="environment" on:change=move |ev|{
-                        guided.set(false);
-                        receive(camera::photo(&event_target::<web_sys::HtmlInputElement>(&ev)));
-                    }/>
-                </label>
-            </Show>
             <Show when=move || live.get()>
                 <div class="mode">
                     <span>"Glare removal" <small>"5 shots"</small></span>

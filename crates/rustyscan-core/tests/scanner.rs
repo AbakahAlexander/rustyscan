@@ -159,3 +159,52 @@ fn smaller_supporting_frames_keep_the_reference_resolution() {
     assert_eq!(result.aligned, 1);
     assert_eq!(result.image.dimensions(), (1600, 1200));
 }
+
+#[test]
+fn finds_curved_artwork_when_the_paper_runs_out_of_frame() {
+    // The sheet extends below the camera view. Its inner print has bowed edges.
+    let img = RgbaImage::from_fn(384, 512, |x, y| {
+        let (x, y) = (x as f32, y as f32);
+        let t = (x - 44.) / 296.;
+        let arc = 4. * t * (1. - t);
+        if y < 19. + x * 0.04 || x < 14. - y * 0.08 || x > 364. + y * 0.08 {
+            Rgba([86, 81, 78, 255])
+        } else if (44.0..340.).contains(&x) && y >= 62. - 8. * arc && y < 440. + 8. * arc {
+            if (155. - 4. * arc..161. - 4. * arc).contains(&y) {
+                Rgba([20, 20, 20, 255])
+            } else {
+                Rgba([112, 90, 72, 255])
+            }
+        } else {
+            Rgba([220, 210, 196, 255])
+        }
+    });
+    let scan = scan(&img, &[]);
+    assert!(scan.cropped);
+    let (w, h) = scan.image.dimensions();
+    assert!(w.abs_diff(296) < 8 && h.abs_diff(378) < 10, "{w} by {h}");
+    let mut rows = Vec::new();
+    for x in 10..w - 10 {
+        assert!(scan.image[(x, 6)][0] < 180 && scan.image[(x, h - 7)][0] < 180);
+        rows.push((70..120).find(|&y| scan.image[(x, y)][0] < 50).unwrap());
+    }
+    assert!(rows.iter().max().unwrap() - rows.iter().min().unwrap() <= 3);
+}
+
+#[test]
+fn warm_paper_lifts_midtones_without_clipping_whites() {
+    let img = RgbaImage::from_fn(400, 300, |x, y| {
+        if !(40..360).contains(&x) || !(30..270).contains(&y) {
+            Rgba([220, 210, 196, 255])
+        } else if x < 200 {
+            Rgba([114, 109, 104, 255])
+        } else {
+            WHITE
+        }
+    });
+    let out =
+        rustyscan_core::adjust(&img, [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]).unwrap();
+    let [r, _, b, _] = out[(75, 100)].0;
+    assert!(r > 114 && r.abs_diff(b) < 10);
+    assert_eq!(out[(220, 100)], WHITE);
+}

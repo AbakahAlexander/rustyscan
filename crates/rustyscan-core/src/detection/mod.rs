@@ -67,7 +67,8 @@ pub fn detect(gray: &GrayImage) -> Option<Quad> {
             best = Some(q);
         }
     }
-    best.or_else(|| border_lines(gray))
+    best.or_else(|| paper::inside_margin(gray))
+        .or_else(|| border_lines(gray))
 }
 
 // A pale or patterned print can have gaps in its outline. Fit the four sides
@@ -151,3 +152,4 @@ fn border_lines(gray: &GrayImage) -> Option<Quad> {
         .all(|p| p.x >= 0. && p.y >= 0. && p.x < w as f32 && p.y < h as f32)
         .then_some(q)
 }
+mod paper;

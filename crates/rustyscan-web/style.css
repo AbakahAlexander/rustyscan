@@ -167,6 +167,3 @@ aside small, aside [role=status] { color:#50627d; font-size:12px; }
   main:has(aside) section:is(.live,.review) { height:clamp(225px,calc(100svh - 420px),490px); }
 }
 .exports .download { grid-column:1 / -1; color:#184bb6; padding:6px; font-size:14px; }
-.device-photo { position:relative; display:block; color:#184bb6; font-size:14px; font-weight:600; padding:10px; margin:-8px 0 10px; }
-.device-photo input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
-.device-photo:focus-within { outline:2px solid #205cdb; }
