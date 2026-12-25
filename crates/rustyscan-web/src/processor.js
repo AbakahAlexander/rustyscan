@@ -217,3 +217,55 @@ export function render(source, corners, turns) {
     // The incoming slice borrows Wasm memory only until this function returns.
     return finish(run({source, corners:corners.slice(), turns}));
 }
+
+// The module and sample directory share the same versioned Pages release.
+export function sampleUrl(index) {
+    const direction = [14, 1, 7, 8, 11][index];
+    return new URL(`../../../sample/dir_${direction}_mip2.jpg`, import.meta.url).href;
+}
+
+export async function sampleFrame(index) {
+    const image = new Image();
+    image.src = sampleUrl(index);
+    await image.decode();
+    const canvas = surface(image.naturalWidth, image.naturalHeight);
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+
+export function inspectSample() {
+    const dialog = document.createElement("dialog");
+    dialog.className = "inspect";
+    dialog.setAttribute("aria-label", "Original sample photo");
+    dialog.innerHTML = `
+        <div class="zoom-tools">
+            <button aria-label="Zoom out">−</button>
+            <output>100%</output>
+            <button aria-label="Zoom in">+</button>
+            <button>Close</button>
+        </div>
+        <div class="zoom-area"><img alt="Reflection across the red button and wires"></div>`;
+    const area = dialog.querySelector(".zoom-area");
+    const image = area.querySelector("img");
+    image.src = sampleUrl(0);
+    const [minus, plus, close] = dialog.querySelectorAll("button");
+    let zoom = 1;
+    function resize(next) {
+        const x = (area.scrollLeft + area.clientWidth / 2) / zoom;
+        const y = (area.scrollTop + area.clientHeight / 2) / zoom;
+        zoom = next;
+        image.style.width = zoom * 100 + "%";
+        area.scrollTo(x * zoom - area.clientWidth / 2, y * zoom - area.clientHeight / 2);
+        dialog.querySelector("output").value = zoom * 100 + "%";
+        minus.disabled = zoom === 1;
+        plus.disabled = zoom === 4;
+    }
+    minus.disabled = true;
+    minus.onclick = () => resize(zoom - 0.5);
+    plus.onclick = () => resize(zoom + 0.5);
+    close.onclick = () => dialog.close();
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+}

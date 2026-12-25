@@ -8,6 +8,12 @@ use web_sys::{Blob, ImageData};
 #[wasm_bindgen(module = "/src/processor.js")]
 extern "C" {
     pub fn warm();
+    #[wasm_bindgen(js_name=sampleUrl)]
+    pub fn sample_url(index: usize) -> String;
+    #[wasm_bindgen(js_name=sampleFrame)]
+    pub fn sample_frame(index: usize) -> Promise;
+    #[wasm_bindgen(js_name=inspectSample)]
+    pub fn inspect_sample();
     pub fn discard();
     #[wasm_bindgen(js_name=cropPreview)]
     pub fn crop_preview(corners: &[f64]) -> String;
