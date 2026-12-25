@@ -222,3 +222,13 @@ aside small, aside [role=status] { color:#50627d; font-size:12px; }
 .continuous { background:#e1ecff; }
 main:has(.continuous) section.live { height:clamp(145px,calc(100svh - 310px),540px); }
 main:has(.batch-tools) section.review { height:clamp(160px,calc(100svh - 520px),430px); }
+.batch-count { display:flex; align-items:center; gap:10px; }
+.batch-count img { width:44px; height:44px; object-fit:contain; background:#102443; border-radius:8px; }
+.capture-notice {
+  position:absolute; bottom:20px; z-index:3; pointer-events:none;
+  padding:9px 16px; border-radius:24px; background:#1646b3; color:white;
+  font-weight:600; box-shadow:0 2px 12px #09132750;
+}
+.beta { background:#c7dbff; color:#153d86; padding:2px 7px; border-radius:7px; font:600 12px system-ui; }
+.continuous .beta { margin-left:8px; }
+.batch-summary { display:grid; justify-items:start; gap:3px; }
