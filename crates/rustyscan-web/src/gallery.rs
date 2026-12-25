@@ -1,5 +1,6 @@
-//! Keep thumbnails and editing details in memory. Load pixels only for the active scan.
+//! Store originals for the session and keep a small cache of recent scan results.
 
+use crate::processor::Output;
 use rustyscan_core::Corners;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
@@ -12,6 +13,54 @@ extern "C" {
 
     fn save(id: usize, blob: JsValue, removed: &[u32]) -> js_sys::Promise;
     fn load(id: usize) -> js_sys::Promise;
+    fn preload(blob: Option<web_sys::Blob>);
+    #[wasm_bindgen(catch)]
+    pub async fn prepare(blob: &web_sys::Blob) -> Result<JsValue, JsValue>;
+}
+
+// Originals already count toward the session limit. Bound the extra encoded copies
+// separately and avoid speculative decoding of large camera images.
+#[derive(Default)]
+pub struct Recent(Vec<(usize, Output)>);
+
+impl Recent {
+    pub fn get(&self, id: usize) -> Option<Output> {
+        self.0
+            .iter()
+            .find(|(key, _)| *key == id)
+            .map(|(_, output)| output.clone())
+    }
+
+    pub fn remember(&mut self, id: usize, output: Output, gallery: &Gallery) {
+        self.0
+            .retain(|(key, _)| *key != id && gallery.items.iter().any(|item| item.id == *key));
+        self.0.insert(0, (id, output));
+        let mut remaining = 48 * 1024 * 1024;
+        self.0.retain(|(_, scan)| {
+            let bytes = (scan.png.size() + scan.editor.size()) as usize;
+            if bytes > remaining {
+                return false;
+            }
+            remaining -= bytes;
+            true
+        });
+        self.0.truncate(3);
+        let neighbor = self
+            .0
+            .iter()
+            .filter(|(key, _)| *key != id)
+            .min_by_key(|(key, _)| key.abs_diff(id))
+            .filter(|(_, scan)| {
+                let (w, h) = scan.dimensions;
+                w as u64 * h as u64 <= 4_000_000
+            });
+        preload(neighbor.map(|(_, scan)| scan.png.clone()));
+    }
+
+    pub fn remove(&mut self, id: usize) {
+        self.0.retain(|(key, _)| *key != id);
+        preload(None);
+    }
 }
 
 #[derive(Clone)]
@@ -28,8 +77,8 @@ pub struct Entry {
     pub id: usize,
     pub thumb: Arc<String>,
     corners: Corners,
-    turns: u8,
-    status: String,
+    pub turns: u8,
+    pub status: String,
     bytes: usize,
 }
 
