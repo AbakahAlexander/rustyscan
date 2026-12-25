@@ -165,7 +165,6 @@ aside small, aside [role=status] { color:#50627d; font-size:12px; }
 @media (min-height:600px) {
   main:has(aside) section:is(.live,.review) { height:clamp(225px,calc(100svh - 420px),490px); }
 }
-.exports .download { grid-column:1 / -1; color:#184bb6; padding:6px; font-size:14px; }
 
 /* Keep the viewfinder visible during short captures. */
 .draft {

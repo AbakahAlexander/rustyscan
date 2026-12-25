@@ -3,7 +3,13 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(inline_js = r#"
 // Check file support separately because some browsers share only text and links.
-export function supportsPng() {
+export function prefersPngShare() {
+    // iPadOS can identify itself as a Mac when requesting desktop sites.
+    const mobile = navigator.userAgentData?.mobile ||
+        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (!mobile) return false;
+
     try {
         const file = new File([new Uint8Array(1)], "scan.png", {type: "image/png"});
         return !!navigator.share && !!navigator.canShare?.({files: [file]});
@@ -23,8 +29,8 @@ export async function shareScan(blob, name) {
 }
 "#)]
 extern "C" {
-    #[wasm_bindgen(js_name = supportsPng)]
-    pub fn supported() -> bool;
+    #[wasm_bindgen(js_name = prefersPngShare)]
+    pub fn preferred() -> bool;
     #[wasm_bindgen(js_name = shareScan)]
     pub fn open(blob: &web_sys::Blob, name: &str) -> js_sys::Promise;
 }
