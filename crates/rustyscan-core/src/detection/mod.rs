@@ -23,14 +23,22 @@ fn support(edges: &GrayImage, a: Point, b: Point) -> f32 {
 }
 
 pub fn detect(gray: &GrayImage) -> Option<Quad> {
-    let (w, h) = gray.dimensions();
-    if w.min(h) < 48 {
+    if gray.width().min(gray.height()) < 48 {
         return None;
     }
+    candidates(gray, 0.22)
+        .into_iter()
+        .next()
+        .or_else(|| paper::inside_margin(gray))
+        .or_else(|| border_lines(gray))
+}
+
+pub(crate) fn candidates(gray: &GrayImage, min_area: f32) -> Vec<Quad> {
+    let (w, h) = gray.dimensions();
+
     let edges = canny(gray, 28., 72.);
     let joined = close(&edges, Norm::LInf, 2);
-    let mut best = None;
-    let mut score = 0.;
+    let mut found = Vec::new();
     for contour in find_contours::<i32>(&joined) {
         if contour.points.len() < w.min(h) as usize {
             continue;
@@ -45,7 +53,7 @@ pub fn detect(gray: &GrayImage) -> Option<Quad> {
             Point::new(p.x as f32, p.y as f32)
         });
         let area = (q[2] - q[0]).perp(&(q[3] - q[1])).abs() / 2.;
-        if area < 0.22 * (w * h) as f32 || area < score {
+        if area < min_area * (w * h) as f32 {
             continue;
         }
         let mut confidence = 1f32;
@@ -62,13 +70,12 @@ pub fn detect(gray: &GrayImage) -> Option<Quad> {
             confidence = confidence.min(support(&edges, a, b));
         }
 
-        if confidence >= 0.72 && area * confidence > score {
-            score = area * confidence;
-            best = Some(q);
+        if confidence >= 0.72 {
+            found.push((area * confidence, q));
         }
     }
-    best.or_else(|| paper::inside_margin(gray))
-        .or_else(|| border_lines(gray))
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    found.into_iter().map(|(_, q)| q).collect()
 }
 
 // A pale or patterned print can have gaps in its outline. Fit the four sides

@@ -3,6 +3,7 @@ mod alignment;
 mod detection;
 mod glare;
 mod perspective;
+pub mod tracking;
 
 pub use image::RgbaImage;
 use image::{imageops, GrayImage};

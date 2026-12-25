@@ -43,14 +43,14 @@ function paint(pixels) {
     return canvas;
 }
 
-async function edit(source, corners, turns) {
+async function edit(source, corners, turns, pdf) {
     const bitmap = await createImageBitmap(source);
     const canvas = surface(bitmap.width, bitmap.height);
     try {
         const ctx = canvas.getContext("2d");
         ctx.drawImage(bitmap, 0, 0);
         bitmap.close();
-        const editor = await scaled(canvas, 1280, turns);
+        const editor = pdf ? null : await scaled(canvas, 1280, turns);
         const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
         canvas.width = 0;
         return [engine.render_edit(pixels, corners, turns), editor];
@@ -60,17 +60,24 @@ async function edit(source, corners, turns) {
     }
 }
 
-async function processJob({frame, first, last, source, corners, turns, reset}) {
+async function processJob({frame, first, last, source, corners, turns, reset, pdf}) {
     if (reset) return engine.clear_sequence();
     let output, original, editor, aligned = 0;
     if (source) {
-        [output, editor] = await edit(source, corners, turns);
+        [output, editor] = await edit(source, corners, turns, pdf);
     } else {
         [output, original, corners, aligned] = engine.add_frame(frame, first, last);
         if (!last) return;
     }
     const result = paint(output);
     try {
+        if (pdf) {
+            const jpeg = result.convertToBlob
+                ? await result.convertToBlob({type:"image/jpeg",quality:.95})
+                : await new Promise(resolve => result.toBlob(resolve,"image/jpeg",.95));
+            if (!jpeg) throw Error("Page encoding failed");
+            return [jpeg,output.width,output.height];
+        }
         const thumb = await scaled(result, 108);
         if (!source) {
             const raw = original ? paint(original) : result;
@@ -268,4 +275,9 @@ export function inspectSample() {
     dialog.onclose = () => dialog.remove();
     document.body.append(dialog);
     dialog.showModal();
+}
+
+
+export function pdfPage(source, corners, turns) {
+    return run({source, corners:corners.slice(), turns, pdf:true});
 }

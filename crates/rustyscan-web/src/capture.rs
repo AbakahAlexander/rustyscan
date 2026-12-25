@@ -16,8 +16,11 @@ fn surface(width: u32, height: u32) -> Result<CanvasRenderingContext2d, JsValue>
 }
 
 // Use a small copy for framing so the live view doesn't read full frames repeatedly.
-pub fn outline(video: &HtmlVideoElement) -> Option<String> {
-    let scale = 240. / video.video_width().max(video.video_height()) as f64;
+pub fn frame(video: &HtmlVideoElement, limit: f64) -> Option<rustyscan_core::RgbaImage> {
+    if video.ready_state() < 2 {
+        return None;
+    }
+    let scale = limit / video.video_width().max(video.video_height()) as f64;
     let w = (video.video_width() as f64 * scale) as u32;
     let h = (video.video_height() as f64 * scale) as u32;
     let ctx = surface(w, h).ok()?;
@@ -29,7 +32,11 @@ pub fn outline(video: &HtmlVideoElement) -> Option<String> {
         .data()
         .0;
     ctx.canvas()?.set_width(0);
-    let image = rustyscan_core::RgbaImage::from_raw(w, h, bytes)?;
+    rustyscan_core::RgbaImage::from_raw(w, h, bytes)
+}
+
+pub fn outline(video: &HtmlVideoElement) -> Option<String> {
+    let image = frame(video, 240.)?;
     Some(
         rustyscan_core::outline(&image)?
             .map(|(x, y)| format!("{},{}", 100. * x, 100. * y))

@@ -78,7 +78,16 @@ No camera handy? [Open RustyScan](https://abakahalexander.github.io/rustyscan/) 
 3. Review the automatic crop and perspective correction. Use **Rotate** or **Adjust corners** if needed.
 4. On mobile, tap **Save or share**. Choose **Download PNG** on desktop or if mobile sharing is unavailable or fails.
 
-**Save scans you want to keep before reloading or closing the page.** The session gallery stores editable originals locally in IndexedDB. It removes the oldest scans when the gallery exceeds 256 MiB.
+## Continuous scanning (beta)
+
+1. Choose **Enable camera** → **Start continuous scan**. Keep all four edges of each item visible against a contrasting background.
+2. Pause until the saved count increases, then turn the page, replace the item or move to the next print. For multiple items in view, wait for each one to register.
+3. Choose **Stop & review**. Check for missing or repeated pages, adjust corners and use **Earlier** or **Later** to change the order.
+4. Choose **Create PDF** → **Download PDF**. You can also save individual scans as PNGs.
+
+Continuous mode keeps a sharp video frame per item as a high-quality JPEG. For glossy prints, use the separate five-shot glare removal mode. Blank pages, near-identical layouts, curved pages and overlapping items can be missed.
+
+**Save your scans before reloading or closing the page.** The session gallery uses IndexedDB on your device. With a continuous batch, RustyScan stops adding scans at 256 MiB or when storage runs out. Without a batch, the oldest scans expire at 256 MiB.
 
 ## Run locally
 

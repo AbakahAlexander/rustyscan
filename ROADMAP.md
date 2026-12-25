@@ -15,12 +15,9 @@ Follow ongoing improvements in the [issue tracker](https://github.com/AbakahAlex
 
 ## Phase 2 — Continuous scanning
 
-The goal is to let someone move their camera over an album while RustyScan extracts individual photos from the video.
+The web beta detects flat items in a live camera feed, selects a sharp view, checks for duplicates and exports the reviewed batch as a PDF. See the [scanning guide](README.md#continuous-scanning-beta).
 
-- Detect and extract each printed photo automatically.
-- Track each photo across frames and select its sharpest view.
-- Detect duplicates as the camera moves.
-- Export the scanned photos in batches.
+Further work includes testing longer sessions on phones, distinguishing similar pages and handling curved or overlapping prints. Follow [the Phase 2 discussion](https://github.com/AbakahAlexander/rustyscan/issues/16).
 
 ## Architecture and privacy
 

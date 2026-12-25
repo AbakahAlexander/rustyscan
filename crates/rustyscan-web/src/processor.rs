@@ -18,6 +18,8 @@ extern "C" {
     #[wasm_bindgen(js_name=cropPreview)]
     pub fn crop_preview(corners: &[f64]) -> String;
     pub fn submit(frame: JsValue, first: bool, last: bool) -> Promise;
+    #[wasm_bindgen(js_name=pdfPage)]
+    pub fn pdf_page(source: &Blob, corners: &[f64], turns: u8) -> Promise;
     pub fn render(source: &Blob, corners: &[f64], turns: u8) -> Promise;
 }
 

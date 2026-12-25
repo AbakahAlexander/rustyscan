@@ -1,4 +1,4 @@
-// Store original PNGs for this page and clean up after closed tabs.
+// Store original scans for this page and clean up after closed tabs.
 let session;
 let connection;
 let current;
@@ -88,7 +88,9 @@ export async function save(id, blob, removed) {
 export async function load(id) {
     const db = await database();
     const value = await transaction(db, "readonly", store => store.get([session, id]));
-    return value instanceof ArrayBuffer ? new Blob([value], {type:"image/png"}) : value;
+    if (!(value instanceof ArrayBuffer)) return value;
+    const type = new Uint8Array(value)[0] === 0xff ? "image/jpeg" : "image/png";
+    return new Blob([value], {type});
 }
 
 // Retry interrupted cleanup on page load, even before another photo is taken.
