@@ -98,14 +98,43 @@ impl Entry {
 pub struct Gallery {
     pub items: Vec<Entry>,
     pub evicted: usize,
+    pub batch: Vec<usize>,
 }
 
 impl Gallery {
+    // Show the PDF pages in export order and keep other scans newest first.
+    pub fn ordered(&self) -> Vec<&Entry> {
+        let mut entries: Vec<_> = self.items.iter().rev().collect();
+        if !self.batch.is_empty() {
+            let positions: std::collections::HashMap<_, _> = self
+                .batch
+                .iter()
+                .enumerate()
+                .map(|(i, id)| (*id, i))
+                .collect();
+            entries.sort_by_key(|item| positions.get(&item.id).copied().unwrap_or(usize::MAX));
+        }
+        entries
+    }
+
+    fn fits(&self, id: usize, bytes: usize, limit: usize) -> bool {
+        bytes <= limit
+            && (self.batch.is_empty()
+                || self
+                    .items
+                    .iter()
+                    .filter(|p| p.id != id)
+                    .map(|p| p.bytes)
+                    .sum::<usize>()
+                    <= limit - bytes)
+    }
+
     pub async fn store(&mut self, photo: &Photo, thumb: String) -> Result<(), JsValue> {
         let blob = photo.source.clone();
         let existing = self.items.iter().any(|entry| entry.id == photo.id);
         let bytes = blob.size() as usize + thumb.len();
-        if bytes > LIMIT {
+        // A batch must stay complete, including when a later manual scan is added.
+        if !self.fits(photo.id, bytes, LIMIT) {
             return Err(JsValue::NULL);
         }
         let removed = self.insert(
@@ -172,6 +201,14 @@ mod tests {
         for id in [1, 2, 1] {
             assert!(gallery.insert(entry(id, 20), 40).is_empty());
         }
+        gallery.batch = vec![2, 1];
+        assert!(!gallery.fits(3, 20, 40));
+        assert!(gallery.fits(2, 20, 40));
+        assert_eq!(
+            gallery.ordered().iter().map(|e| e.id).collect::<Vec<_>>(),
+            [2, 1]
+        );
+        gallery.batch.clear();
         assert_eq!(gallery.insert(entry(3, 20), 40), [1]);
         assert_eq!(gallery.insert(entry(2, 30), 40), [3]);
         assert_eq!(gallery.items[0].id, 2);

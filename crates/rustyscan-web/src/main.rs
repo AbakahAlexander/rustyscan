@@ -1,4 +1,5 @@
 //! Save a single scan or try the five-shot glare removal guide.
+mod batch;
 mod camera;
 mod capture;
 mod gallery;
@@ -70,17 +71,49 @@ fn Camera() -> impl IntoView {
     let export = StoredValue::new_local(None::<web_sys::Blob>);
     let draft = RwSignal::new(String::new());
     let turning = RwSignal::new(0u8);
+    let busy = RwSignal::new(false);
     let saving = RwSignal::new(false);
     let recent = StoredValue::new_local(gallery::Recent::default());
     let switching = RwSignal::new(false);
     let gallery = RwSignal::new(Gallery::default());
+    let session = batch::Session::new();
+    let pdf_url = RwSignal::new(String::new());
+    let exporting = RwSignal::new(false);
+    let progress = RwSignal::new(0usize);
+    let invalidate_pdf = move || {
+        let url = pdf_url.get_untracked();
+        if !url.is_empty() {
+            let _ = web_sys::Url::revoke_object_url(&url);
+            pdf_url.set(String::new());
+        }
+    };
+    Effect::new(move |_| {
+        gallery.track();
+        invalidate_pdf();
+    });
+    let make_pdf = move |_| {
+        if busy.get() || saving.get() {
+            return;
+        }
+        error.set("");
+        busy.set(true);
+        exporting.set(true);
+        progress.set(0);
+        leptos::task::spawn_local(async move {
+            match batch::export(gallery.get_untracked(), progress).await {
+                Ok(url) => pdf_url.set(url),
+                Err(_) => error.set("Couldn’t prepare the PDF. Your scans are still available."),
+            }
+            exporting.set(false);
+            busy.set(false);
+        });
+    };
     let sequence = StoredValue::new(0usize);
     let selected = RwSignal::new_local(None::<Photo>);
     let confirming = RwSignal::new(false);
     let count = RwSignal::new(0usize);
     let preview = RwSignal::new(String::new());
     let original = RwSignal::new(String::new());
-    let busy = RwSignal::new(false);
     let editing = RwSignal::new(false);
     let bounds = RwSignal::new(FULL);
 
@@ -91,15 +124,25 @@ fn Camera() -> impl IntoView {
             outline.set(None);
             return;
         }
+        let continuous = session.active.get();
         if let Ok(timer) = set_interval_with_handle(
             move || {
-                if !busy.get_untracked() {
+                if continuous {
+                    if let Some(player) = video.get_untracked() {
+                        session.tick(&player, outline, sequence, gallery, error);
+                    }
+                } else if !busy.get_untracked() {
                     outline.set(video.get_untracked().and_then(|v| capture::outline(&v)));
                 }
             },
-            std::time::Duration::from_millis(450),
+            std::time::Duration::from_millis(if continuous { 125 } else { 450 }),
         ) {
-            on_cleanup(move || timer.clear());
+            on_cleanup(move || {
+                timer.clear();
+                if continuous {
+                    batch::discard();
+                }
+            });
         }
     });
     let release = move || {
@@ -342,6 +385,32 @@ fn Camera() -> impl IntoView {
             busy.set(false);
         });
     };
+    let stop_batch = move |_| {
+        if session.writing.get() {
+            return;
+        }
+        session.active.set(false);
+        close();
+        if let Some(id) = gallery.with(|g| g.batch.last().copied()) {
+            open(id);
+        }
+    };
+    let position = move || {
+        selected.with(|p| {
+            p.as_ref()
+                .and_then(|p| gallery.with(|g| g.batch.iter().position(|id| *id == p.id)))
+        })
+    };
+    let move_page = move |offset: isize| {
+        if let Some(index) = position() {
+            gallery.update(|g| {
+                let other = index.saturating_add_signed(offset);
+                if other < g.batch.len() {
+                    g.batch.swap(index, other);
+                }
+            });
+        }
+    };
     let delete = move |_| {
         let Some(photo) = selected.get() else { return };
         busy.set(true);
@@ -349,8 +418,10 @@ fn Camera() -> impl IntoView {
             if !gallery.with_untracked(|g| g.items.iter().any(|p| p.id == photo.id))
                 || Gallery::delete(photo.id).await.is_ok()
             {
+                session.forget(photo.id);
                 recent.update_value(|r| r.remove(photo.id));
                 gallery.update(|g| {
+                    g.batch.retain(|id| *id != photo.id);
                     g.items.retain(|p| p.id != photo.id);
                     g.evicted = 0;
                 });
@@ -599,14 +670,21 @@ fn Camera() -> impl IntoView {
                 </div>
             </Show>
             <Show when=move || !live.get() && !reviewing() && !inspecting.get()>
-                <button on:click=toggle disabled=move || pending.get() || busy.get()>
+                <button on:click=toggle disabled=move || pending.get() || busy.get() || saving.get()>
                     {move || if pending.get() {"Opening…"} else if error.get().is_empty() {"Enable camera"} else {"Try again"}}
                 </button>
                 <button class="quiet sample" on:click=move |_|{reset();inspecting.set(true);} disabled=move || pending.get() || busy.get() || saving.get()>
                     "Try sample scan"
                 </button>
             </Show>
-            <Show when=move || live.get()>
+            <Show when=move || live.get() && session.active.get()>
+                <div class="batch-status">
+                    <strong>{move ||gallery.with(|g| format!("{} saved", g.batch.len()))}</strong>
+                    <button class="stop-batch" on:click=stop_batch disabled=move ||session.writing.get()>"Stop & review"</button>
+                </div>
+                <div class="hint" role="status">{move ||session.hint.get()}</div>
+            </Show>
+            <Show when=move || live.get() && !session.active.get()>
                 <div class="mode">
                     <span>"Glare removal" <small>"5 shots"</small></span>
                     <button class="switch" role="switch" aria-label="Glare removal"
@@ -622,6 +700,12 @@ fn Camera() -> impl IntoView {
                     <button class="shutter" aria-label="Capture photo" on:click=shoot disabled=move || busy.get() || needs_aim()></button>
                     <span>{move || if guided.get() {format!("{} / 5", count.get()+1)} else {"Single".into()}}</span>
                 </div>
+                <Show when=move || !sampling.get() && count.get()==0>
+                    <button class="quiet continuous" title="Capture flat items automatically, one view each" disabled=move ||busy.get() || saving.get()
+                        on:click=move |_|{error.set("");outline.set(None);session.start();}>
+                        {move ||gallery.with(|g|if g.batch.is_empty(){"Start continuous scan"}else{"Continue scanning"})}
+                    </button>
+                </Show>
             </Show>
             <Show when=reviewing>
                 <div class="hint" role="status">{summary}</div>
@@ -660,24 +744,42 @@ fn Camera() -> impl IntoView {
                     </div>
                 </Show>
             </Show>
-            <Show when=move || live.get() || reviewing()>
+            <Show when=move || !live.get() && !inspecting.get() && !editing.get() && !pending.get() && gallery.with(|g|!g.batch.is_empty())>
+                <div class="batch-tools">
+                    <Show when=move ||position().is_some()>
+                        <div class="order">
+                            <button class="quiet" disabled=move ||busy.get() || saving.get() ||position()==Some(0) on:click=move |_|move_page(-1)>"Earlier"</button>
+                            <span>{move ||format!("Page {} of {}",position().unwrap_or(0)+1,gallery.with(|g|g.batch.len()))}</span>
+                            <button class="quiet" disabled=move ||busy.get() || saving.get() || (position().unwrap_or(0)+1>=gallery.with(|g|g.batch.len())) on:click=move |_|move_page(1)>"Later"</button>
+                        </div>
+                    </Show>
+                    <Show when=move ||pdf_url.with(String::is_empty) fallback=move ||view!{
+                        <a class="save" href=pdf_url download=move ||share::filename().replace(".png",".pdf")>"Download PDF"</a>
+                    }>
+                        <button class="pdf" disabled=move ||busy.get() ||saving.get() on:click=make_pdf>
+                            {move || if exporting.get(){format!("Preparing PDF · {} / {}",progress.get(),gallery.with(|g|g.batch.len()))}else{format!("Create PDF · {} scans",gallery.with(|g|g.batch.len()))}}
+                        </button>
+                    </Show>
+                </div>
+            </Show>
+            <Show when=move || live.get() || reviewing() || gallery.with(|g|!g.batch.is_empty())>
                 <div role="alert">{error}</div>
             </Show>
-            <Show when=move || !inspecting.get() && !(sampling.get() && live.get()) && !editing.get() && !pending.get() && count.get()==0 && gallery.with(|g|!g.items.is_empty())>
+            <Show when=move || !inspecting.get() && !session.active.get() && !(sampling.get() && live.get()) && !editing.get() && !pending.get() && count.get()==0 && gallery.with(|g|!g.items.is_empty())>
                 <aside aria-label="Session scans">
                     <strong>{move ||gallery.with(|g|format!("This session · {}",g.items.len()))}</strong>
                     <div class="strip">
-                        {move || gallery.with(|g|g.items.iter().rev().map(|photo|{
+                        {move || gallery.with(|g|g.ordered().into_iter().enumerate().map(|(index,photo)|{
                             let id=photo.id;
                             view!{
                                 <button class="thumb" disabled=move || busy.get() || saving.get() aria-pressed=move ||selected.with(|p|p.as_ref().is_some_and(|p|p.id==id)).to_string()
                                     on:click=move |_|open(id)>
-                                    <img src=photo.thumb.as_ref().clone() alt=format!("Scan {id}")/>
+                                    <img src=photo.thumb.as_ref().clone() alt=if index.lt(&g.batch.len()){format!("Page {}",index+1)}else{format!("Scan {id}")}/>
                                 </button>
                             }
                         }).collect_view())}
                     </div>
-                    <small>"Local to this page. Reloading ends the session. Oldest scans expire at 256 MiB."</small>
+                    <small>{move ||gallery.with(|g|if g.batch.is_empty(){"Local to this page. Reloading ends the session. Oldest scans expire at 256 MiB."}else{"Save your PDF before reloading. Continuous scans stop at 256 MiB."})}</small>
                     <div role="status">{move ||gallery.with(|g|if g.evicted>0 {format!("Removed {} older {} to free space.",g.evicted,if g.evicted==1 {"scan"}else{"scans"})}else{String::new()})}</div>
                 </aside>
             </Show>

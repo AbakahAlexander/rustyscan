@@ -213,3 +213,12 @@ aside small, aside [role=status] { color:#50627d; font-size:12px; }
 .target.locked { background:#205cdb; color:white; }
 .shutter:disabled { opacity:.5; }
 @media (pointer:coarse) { .drop-zone { display:none; } }
+
+.batch-status, .order { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.batch-status { margin-top:16px; }
+.batch-status button, .order button { width:auto; margin:0; padding:12px 16px; }
+.order { font-size:14px; }
+.batch-tools .pdf, .batch-tools .save { margin:4px 0 8px; padding:12px; font-size:15px; }
+.continuous { background:#e1ecff; }
+main:has(.continuous) section.live { height:clamp(145px,calc(100svh - 310px),540px); }
+main:has(.batch-tools) section.review { height:clamp(160px,calc(100svh - 520px),430px); }
