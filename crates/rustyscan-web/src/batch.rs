@@ -106,6 +106,8 @@ impl Session {
             return;
         }
         let Some(frame) = capture::frame(video, 320.) else {
+            self.tracker.update_value(Tracker::restart_view);
+            self.hint.set("Waiting for the camera.");
             return;
         };
         let step = self
@@ -118,17 +120,22 @@ impl Session {
                 replace,
                 capture,
             } => {
-                outline.set(Some(
+                let full = corners == rustyscan_core::FULL;
+                outline.set((!full).then(|| {
                     corners
                         .map(|[x, y]| format!("{},{}", x * 100., y * 100.))
-                        .join(" "),
-                ));
+                        .join(" ")
+                }));
                 if replace && keep(video, corners.as_flattened()).is_err() {
                     error.set("Couldn’t read the camera. Stop and try again.");
                     self.active.set(false);
                     return;
                 }
-                self.hint.set("Keep the item in view.");
+                self.hint.set(if full {
+                    "Pause for a second to capture the full view."
+                } else {
+                    "Keep the item in view."
+                });
                 if !capture {
                     return;
                 }
@@ -169,7 +176,7 @@ impl Session {
                 self.hint.set(if matches!(step, Step::AlreadyScanned) {
                     "Already scanned. Move to the next item."
                 } else {
-                    "Show all four edges against a contrasting background."
+                    "Center the item and check focus and lighting."
                 });
             }
         }

@@ -85,6 +85,8 @@ No camera handy? [Open RustyScan](https://abakahalexander.github.io/rustyscan/) 
 3. Choose **Stop & review**. Check for missing or repeated pages, adjust corners and use **Earlier** or **Later** to change the order.
 4. Choose **Create PDF** → **Download PDF**. You can also save individual scans as PNGs.
 
+If RustyScan can’t find the edges, pause for about a second to capture the full view. Use **Adjust corners** to crop it during review.
+
 Continuous mode keeps a sharp video frame per item as a high-quality JPEG. For glossy prints, use the separate five-shot glare removal mode. Blank pages, near-identical layouts, curved pages and overlapping items can be missed.
 
 **Save your scans before reloading or closing the page.** The session gallery uses IndexedDB on your device. With a continuous batch, RustyScan stops adding scans at 256 MiB or when storage runs out. Without a batch, the oldest scans expire at 256 MiB.
