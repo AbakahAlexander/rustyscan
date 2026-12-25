@@ -390,9 +390,11 @@ fn Camera() -> impl IntoView {
             return;
         }
         session.active.set(false);
-        close();
+        // Opening a scan closes the camera only after its preview has decoded.
         if let Some(id) = gallery.with(|g| g.batch.last().copied()) {
             open(id);
+        } else {
+            error.set("No scans captured. Restart continuous scanning and pause with all four edges in view.");
         }
     };
     let position = move || {
@@ -650,6 +652,11 @@ fn Camera() -> impl IntoView {
                 <Show when=move || !draft.with(String::is_empty)>
                     <img class="draft" src=draft alt="Scan preview"/>
                 </Show>
+                <Show when=move || session.active.get() && session.captured.get().is_some()>
+                    <div class="capture-notice" role="status">
+                        {move ||gallery.with(|g|format!("✓ Captured · {}",g.batch.len()))}
+                    </div>
+                </Show>
                 <Show when=move || busy.get()>
                     <div class="busy" role="progressbar" aria-label="Preparing image"></div>
                 </Show>
@@ -679,12 +686,21 @@ fn Camera() -> impl IntoView {
             </Show>
             <Show when=move || live.get() && session.active.get()>
                 <div class="batch-status">
-                    <strong>{move ||gallery.with(|g| format!("{} saved", g.batch.len()))}</strong>
-                    <button class="stop-batch" on:click=stop_batch disabled=move ||session.writing.get()>"Stop & review"</button>
+                    <div class="batch-count">
+                        {move ||gallery.with(|g|g.items.iter().rev().find(|item|g.batch.contains(&item.id))
+                            .map(|item|view!{<img src=item.thumb.as_ref().clone() alt="Latest capture"/>}))}
+                        <div class="batch-summary">
+                            <span class="beta">"Beta"</span>
+                            <strong>{move ||gallery.with(|g| format!("{} saved", g.batch.len()))}</strong>
+                        </div>
+                    </div>
+                    <button class="stop-batch" on:click=stop_batch disabled=move ||session.writing.get()>
+                        {move ||gallery.with(|g|if g.batch.is_empty() {"Stop"} else {"Stop & review"})}
+                    </button>
                 </div>
                 <div class="hint" role="status">{move ||session.hint.get()}</div>
             </Show>
-            <Show when=move || live.get() && !session.active.get()>
+            <Show when=move || live.get() && !session.active.get() && !switching.get()>
                 <div class="mode">
                     <span>"Glare removal" <small>"5 shots"</small></span>
                     <button class="switch" role="switch" aria-label="Glare removal"
@@ -704,6 +720,7 @@ fn Camera() -> impl IntoView {
                     <button class="quiet continuous" title="Capture flat items automatically, one view each" disabled=move ||busy.get() || saving.get()
                         on:click=move |_|{error.set("");outline.set(None);session.start();}>
                         {move ||gallery.with(|g|if g.batch.is_empty(){"Start continuous scan"}else{"Continue scanning"})}
+                        <span class="beta">"Beta"</span>
                     </button>
                 </Show>
             </Show>

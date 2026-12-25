@@ -67,6 +67,7 @@ async fn save(id: usize, mut gallery: Gallery) -> Result<Gallery, JsValue> {
 pub struct Session {
     pub active: RwSignal<bool>,
     pub writing: RwSignal<bool>,
+    pub captured: RwSignal<Option<usize>>,
     pub hint: RwSignal<&'static str>,
     tracker: StoredValue<Tracker>,
 }
@@ -76,12 +77,14 @@ impl Session {
         Self {
             active: RwSignal::new(false),
             writing: RwSignal::new(false),
+            captured: RwSignal::new(None),
             hint: RwSignal::new(""),
             tracker: StoredValue::new(Tracker::default()),
         }
     }
 
     pub fn start(self) {
+        self.captured.set(None);
         self.tracker.update_value(Tracker::restart_view);
         self.hint.set("Frame all four edges. Pause until saved.");
         self.active.set(true);
@@ -141,7 +144,16 @@ impl Session {
                         Ok(next) => {
                             gallery.set(next);
                             self.tracker.update_value(|t| t.commit(id));
-                            self.hint.set("Saved. Move to the next item.");
+                            // A later capture must keep its confirmation for the full interval.
+                            self.captured.set(Some(id));
+                            set_timeout(
+                                move || {
+                                    if self.captured.get_untracked() == Some(id) {
+                                        self.captured.set(None);
+                                    }
+                                },
+                                std::time::Duration::from_millis(1600),
+                            );
                         }
                         Err(_) => {
                             self.active.set(false);
@@ -157,7 +169,7 @@ impl Session {
                 self.hint.set(if matches!(step, Step::AlreadyScanned) {
                     "Already scanned. Move to the next item."
                 } else {
-                    "Keep all four edges visible."
+                    "Show all four edges against a contrasting background."
                 });
             }
         }
