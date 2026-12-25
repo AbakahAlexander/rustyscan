@@ -1,9 +1,11 @@
 //! Follow complete, stable prints in small video frames and skip previously saved views.
-use crate::{detection, Corners, Quad, RgbaImage};
+use crate::{detection, Corners, Point, Quad, RgbaImage, FULL};
 use image::imageops;
 
 const GRID: usize = 64;
 const STABLE_FRAMES: usize = 4;
+// Give a complete outline priority over a borderless view for about a second.
+const FULL_VIEW_FRAMES: usize = 9;
 
 struct Signature {
     values: Vec<i16>,
@@ -125,6 +127,10 @@ impl Tracker {
     // Process one item at a time, left to right within a row. A saved item
     // stays excluded while the other prints in an album are being scanned.
     pub fn observe(&mut self, image: &RgbaImage) -> Step {
+        if image.width().min(image.height()) < 48 {
+            self.restart_view();
+            return Step::Searching;
+        }
         let gray = imageops::grayscale(image);
         let mut prints: Vec<Quad> = Vec::new();
         for q in detection::candidates(&gray, 0.09) {
@@ -152,29 +158,27 @@ impl Tracker {
                 seen = true;
                 continue;
             }
-            let same = self.candidate.as_ref().is_some_and(|old| {
-                old.corners
-                    .iter()
-                    .flatten()
-                    .zip(view.corners.iter().flatten())
-                    .all(|(a, b)| (a - b).abs() < 0.035)
-                    && old.signature.matches(&view.signature)
-            });
-            self.streak = if same { self.streak + 1 } else { 1 };
-            let replace = !same
-                || self
-                    .candidate
-                    .as_ref()
-                    .is_some_and(|old| view.sharpness > old.sharpness);
-            let corners = view.corners;
-            if replace {
-                self.candidate = Some(view);
+            return self.track(view, STABLE_FRAMES);
+        }
+        if !seen {
+            // Score inside the frame to keep the sharpness filter in bounds,
+            // but save the whole image so no content is lost to a guessed crop.
+            let w = image.width() as f32 - 3.;
+            let h = image.height() as f32 - 3.;
+            let frame = [
+                Point::new(3., 3.),
+                Point::new(w, 3.),
+                Point::new(w, h),
+                Point::new(3., h),
+            ];
+            if let Some(mut view) = measure(image, frame) {
+                if self.saved.iter().any(|(_, s)| s.matches(&view.signature)) {
+                    seen = true;
+                } else {
+                    view.corners = FULL;
+                    return self.track(view, FULL_VIEW_FRAMES);
+                }
             }
-            return Step::Tracking {
-                corners,
-                replace,
-                capture: self.streak >= STABLE_FRAMES,
-            };
         }
         self.streak = 0;
         self.candidate = None;
@@ -182,6 +186,34 @@ impl Tracker {
             Step::AlreadyScanned
         } else {
             Step::Searching
+        }
+    }
+
+    fn track(&mut self, view: View, required: usize) -> Step {
+        let same = self.candidate.as_ref().is_some_and(|old| {
+            (old.corners == FULL) == (view.corners == FULL)
+                && old
+                    .corners
+                    .iter()
+                    .flatten()
+                    .zip(view.corners.iter().flatten())
+                    .all(|(a, b)| (a - b).abs() < 0.035)
+                && old.signature.matches(&view.signature)
+        });
+        self.streak = if same { self.streak + 1 } else { 1 };
+        let replace = !same
+            || self
+                .candidate
+                .as_ref()
+                .is_some_and(|old| view.sharpness > old.sharpness);
+        let corners = view.corners;
+        if replace {
+            self.candidate = Some(view);
+        }
+        Step::Tracking {
+            corners,
+            replace,
+            capture: self.streak >= required,
         }
     }
 
@@ -234,6 +266,27 @@ mod tests {
 
     fn ready(tracker: &mut Tracker, image: &RgbaImage) -> bool {
         matches!(tracker.observe(image), Step::Tracking { capture: true, .. })
+    }
+
+    #[test]
+    fn borderless_view_requires_a_longer_pause_and_saves_once() {
+        let mut tracker = Tracker::default();
+        // Diagonal bands reach every edge without forming an internal rectangle.
+        let full = RgbaImage::from_fn(240, 320, |x, y| {
+            let v = if (x + y) % 32 < 16 { 48 } else { 194 };
+            Rgba([v, v, v, 255])
+        });
+        for _ in 0..FULL_VIEW_FRAMES + 2 {
+            assert!(matches!(tracker.observe(&desk()), Step::Searching));
+        }
+        for _ in 1..FULL_VIEW_FRAMES {
+            assert!(!ready(&mut tracker, &full));
+        }
+        assert!(
+            matches!(tracker.observe(&full), Step::Tracking{corners,capture:true,..} if corners==FULL)
+        );
+        tracker.commit(1);
+        assert!(matches!(tracker.observe(&full), Step::AlreadyScanned));
     }
 
     #[test]
