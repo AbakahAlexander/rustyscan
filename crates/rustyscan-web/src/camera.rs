@@ -75,6 +75,23 @@ async function still(blob,first,video) {
 }
 
 
+// A paused feed or a browser without frame callbacks must not stall the shutter.
+function nextFrame(video) {
+    return new Promise(resolve => {
+        let callback;
+        const timeout = setTimeout(() => {
+            if (callback !== undefined) video.cancelVideoFrameCallback(callback);
+            resolve();
+        }, 60);
+        if (video.requestVideoFrameCallback) {
+            callback = video.requestVideoFrameCallback(() => {
+                clearTimeout(timeout);
+                resolve();
+            });
+        }
+    });
+}
+
 export async function captureFrame(video,first) {
     const track=video.srcObject.getVideoTracks()[0];
     if(window.ImageCapture && ImageCapture.prototype.takePhoto) {
@@ -94,7 +111,7 @@ export async function captureFrame(video,first) {
     try {
         let highest=-1;
         for(let i=0;i<3;i++) {
-            if(i) await new Promise(resolve=>setTimeout(resolve,60));
+            if(i) await nextFrame(video);
             if(video.readyState<2 || video.videoWidth!==vw || video.videoHeight!==vh) continue;
             const score=quality(small,video);
             if(score>highest) {

@@ -120,7 +120,6 @@ section { container-type: size; }
 .photo img { max-width:calc(100cqw - 44px); max-height:calc(100cqh - 44px); }
 .photo { touch-action:none; user-select:none; }
 .handle { background:#205cdb; margin:0; padding:0; cursor:grab; touch-action:none; }
-.busy { position:absolute; inset:0; display:grid; place-content:center; background:#0b1932da; }
 [role=alert] { color:#982e19; font-size:14px; }
 main:has(.live,.review) { padding:10px 0; }
 main:has(.live,.review) h1 { margin-bottom:14px; }
@@ -178,11 +177,20 @@ aside small, aside [role=status] { color:#50627d; font-size:12px; }
   max-height:calc(100cqw - 44px);
 }
 .busy {
-  inset:auto auto 12px;
-  padding:7px 14px; border-radius:20px; z-index:3;
-  animation:wait-for-scan 0s 300ms backwards;
+  position:absolute; bottom:14px; left:50%; translate:-50% 0; z-index:3;
+  width:24px; height:24px; border-radius:50%; pointer-events:none;
+  border:3px solid #ffffff60; border-top-color:white;
+  background:#102443; box-shadow:0 0 0 5px #102443;
+  visibility:hidden; animation:scan-wait .8s linear 1s infinite;
 }
-@keyframes wait-for-scan { from { visibility:hidden; } to { visibility:visible; } }
+@keyframes scan-wait {
+  from { visibility:visible; transform:rotate(0); }
+  to { visibility:visible; transform:rotate(360deg); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .busy { animation-name:scan-wait-static; }
+  @keyframes scan-wait-static { from,to { visibility:visible; } }
+}
 .shutter:disabled { transform:scale(.92); }
 .quiet.sample { margin:0 0 10px; width:100%; }
 

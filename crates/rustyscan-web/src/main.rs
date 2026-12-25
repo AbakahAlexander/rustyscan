@@ -80,7 +80,6 @@ fn Camera() -> impl IntoView {
     let count = RwSignal::new(0usize);
     let preview = RwSignal::new(String::new());
     let original = RwSignal::new(String::new());
-    let capturing = RwSignal::new(false);
     let busy = RwSignal::new(false);
     let editing = RwSignal::new(false);
     let bounds = RwSignal::new(FULL);
@@ -400,11 +399,9 @@ fn Camera() -> impl IntoView {
     let needs_aim = move || sampling.get() && count.get() != 0 && !aimed.get();
     let receive = move |promise| {
         busy.set(true);
-        capturing.set(!sampling.get());
         error.set("");
         leptos::task::spawn_local(async move {
             let frame = JsFuture::from(promise).await;
-            capturing.set(false);
             let Ok(frame) = frame else {
                 busy.set(false);
                 error.set("Couldn’t capture this shot. Try again.");
@@ -481,17 +478,13 @@ fn Camera() -> impl IntoView {
         bounds.update(|b| b[i] = [px.clamp(0., 1.), py.clamp(0., 1.)]);
     };
     let hint = move || {
-        if sampling.get() && busy.get() {
-            "Processing sample…".into()
-        } else if needs_aim() {
+        if needs_aim() {
             format!(
                 "Move to or tap target {} to change the reflection.",
                 count.get()
             )
         } else if sampling.get() && live.get() {
             "Tap the shutter to capture this view.".into()
-        } else if !draft.with(String::is_empty) {
-            "Finishing your scan…".into()
         } else {
             match count.get() {
                 0 if guided.get() => "Keep the whole print in view for all five shots.".to_string(),
@@ -582,8 +575,8 @@ fn Camera() -> impl IntoView {
                 <Show when=move || !draft.with(String::is_empty)>
                     <img class="draft" src=draft alt="Scan preview"/>
                 </Show>
-                <Show when=move || busy.get() && !(sampling.get() && live.get()) && turning.get()==0>
-                    <div class="busy" role="status">{move ||if capturing.get() {"Hold still…"} else {"Processing scan…"}}</div>
+                <Show when=move || busy.get()>
+                    <div class="busy" role="progressbar" aria-label="Preparing image"></div>
                 </Show>
                 <div class="guides" aria-hidden="true"></div>
                 <div class="prompt" role="status">
