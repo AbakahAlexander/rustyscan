@@ -58,6 +58,11 @@ fn message(error: JsValue) -> &'static str {
 fn Camera() -> impl IntoView {
     let video = NodeRef::<Video>::new();
     let pending = RwSignal::new(false);
+    let sampling = RwSignal::new(false);
+    let sample_failed = RwSignal::new(false);
+    let inspecting = RwSignal::new(false);
+    let aimed = RwSignal::new(false);
+    let dragging_sample = RwSignal::new(false);
     let live = RwSignal::new(false);
     let error = RwSignal::new("");
 
@@ -81,7 +86,7 @@ fn Camera() -> impl IntoView {
     let reviewing = move || !preview.with(String::is_empty);
     let outline = RwSignal::new(None::<String>);
     Effect::new(move |_| {
-        if !live.get() {
+        if !live.get() || sampling.get() {
             outline.set(None);
             return;
         }
@@ -105,6 +110,10 @@ fn Camera() -> impl IntoView {
         export.set_value(None);
     };
     let reset = move || {
+        sampling.set(false);
+        aimed.set(false);
+        inspecting.set(false);
+        sample_failed.set(false);
         processor::discard();
         camera::take_preview();
         release();
@@ -130,6 +139,7 @@ fn Camera() -> impl IntoView {
     };
 
     let toggle = move |_| {
+        sample_failed.set(false);
         if live.get() {
             close();
             reset();
@@ -294,6 +304,7 @@ fn Camera() -> impl IntoView {
             }
             .await;
             if result.is_ok() {
+                sampling.set(false);
                 close();
             } else {
                 error.set("Couldn’t open this scan.");
@@ -331,9 +342,38 @@ fn Camera() -> impl IntoView {
         }
     };
 
+    let save_scan = move |status, output| {
+        let id = sequence
+            .try_update_value(|n| {
+                *n += 1;
+                *n
+            })
+            .unwrap();
+        display(id, 0, status, output, true)
+    };
+    let start_sample = move || {
+        inspecting.set(false);
+        sampling.set(true);
+        processor::warm();
+        live.set(true);
+    };
+    let feed = NodeRef::<leptos::html::Div>::new();
+    let aim = move |ev: web_sys::PointerEvent| {
+        if !sampling.get() || busy.get() || count.get() == 0 {
+            return;
+        }
+        let rect = feed.get().unwrap().get_bounding_client_rect();
+        let x = (ev.client_x() as f64 - rect.left()) / rect.width();
+        let y = (ev.client_y() as f64 - rect.top()) / rect.height();
+        let (tx, ty) = [(0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8)][count.get() - 1];
+        if (x - tx).abs() < 0.13 && (y - ty).abs() < 0.16 {
+            aimed.set(true);
+        }
+    };
+    let needs_aim = move || sampling.get() && count.get() != 0 && !aimed.get();
     let receive = move |promise| {
         busy.set(true);
-        capturing.set(true);
+        capturing.set(!sampling.get());
         error.set("");
         leptos::task::spawn_local(async move {
             let frame = JsFuture::from(promise).await;
@@ -357,13 +397,12 @@ fn Camera() -> impl IntoView {
                     } else {
                         "Scan preview".into()
                     };
-                    let id = sequence
-                        .try_update_value(|n| {
-                            *n += 1;
-                            *n
-                        })
-                        .unwrap();
-                    display(id, 0, status, output, true)
+                    let status = if sampling.get() {
+                        format!("Sample · {status}")
+                    } else {
+                        status
+                    };
+                    save_scan(status, output)
                 });
                 if result.is_ok() {
                     close();
@@ -373,6 +412,7 @@ fn Camera() -> impl IntoView {
                 draft.set(String::new());
                 count.set(0);
             } else if JsFuture::from(job).await.is_ok() {
+                aimed.set(false);
                 count.update(|n| *n += 1);
             } else {
                 error.set("Couldn’t capture this shot. Try again.");
@@ -382,6 +422,12 @@ fn Camera() -> impl IntoView {
     };
     let shoot = move |_| {
         if busy.get() {
+            return;
+        }
+        if sampling.get() {
+            if !needs_aim() {
+                receive(processor::sample_frame(count.get()));
+            }
             return;
         }
         let player = video.get().unwrap();
@@ -408,7 +454,16 @@ fn Camera() -> impl IntoView {
         bounds.update(|b| b[i] = [px.clamp(0., 1.), py.clamp(0., 1.)]);
     };
     let hint = move || {
-        if !draft.with(String::is_empty) {
+        if sampling.get() && busy.get() {
+            "Processing sample…".into()
+        } else if needs_aim() {
+            format!(
+                "Move to or tap target {} to change the reflection.",
+                count.get()
+            )
+        } else if sampling.get() && live.get() {
+            "Tap the shutter to capture this view.".into()
+        } else if !draft.with(String::is_empty) {
             "Finishing your scan…".into()
         } else {
             match count.get() {
@@ -429,8 +484,29 @@ fn Camera() -> impl IntoView {
                 </svg>
                 "RustyScan"
             </h1>
-            <section class:review=reviewing class:live=move || live.get() aria-label="Camera preview">
-                <div class="feed">
+            <section class:inspect-mode=move || inspecting.get() class:simulation=move || sampling.get() && live.get() class:review=reviewing class:live=move || live.get() aria-label="Camera preview">
+                <Show when=move || inspecting.get()>
+                    <div class="sample-intro">
+                        <strong>"Original photo"</strong>
+                        <button class="enlarge" aria-label="Enlarge original photo" on:click=move |_|processor::inspect_sample()>
+                            <img src=processor::sample_url(0) alt="Glare on the game box" draggable="true"
+                                on:dragstart=move |_|dragging_sample.set(true)
+                                on:dragend=move |_|dragging_sample.set(false)
+                                on:error=move |_|{inspecting.set(false);sample_failed.set(true);}/>
+                        </button>
+                        <span>"Tap to zoom in on the glare."</span>
+                        <div class="drop-zone" class:ready=move ||dragging_sample.get()
+                            on:dragover=move |ev|ev.prevent_default()
+                            on:drop=move |ev|{ev.prevent_default();if dragging_sample.get(){dragging_sample.set(false);start_sample();}}>
+                            "Drag the photo here to scan"
+                        </div>
+                    </div>
+                </Show>
+                <div class="feed" node_ref=feed on:pointermove=aim on:pointerdown=aim>
+                    <Show when=move || sampling.get() && live.get()>
+                        <img class="sample-frame" draggable="false" alt="Sample camera view"
+                            src=move || processor::sample_url(if aimed.get(){count.get()}else{count.get().saturating_sub(1)})/>
+                    </Show>
                     <video node_ref=video muted prop:muted=true playsinline aria-label="Live camera"></video>
                     <Show when=move || outline.with(Option::is_none)>
                         <div class="guides"></div>
@@ -440,9 +516,11 @@ fn Camera() -> impl IntoView {
                     </svg>
                     <Show when=move || count.get()!=0>
                         { (1..=4).map(|n| view! {
-                            <span class=format!("target t{n}") class:active=move || count.get()==n class:done=move || count.get().gt(&n)>
+                            <button disabled=move || !sampling.get() || count.get()!=n || busy.get()
+                                aria-label=format!("Aim at target {n}") on:click=move |_|aimed.set(true)
+                                class=format!("target t{n}") class:locked=move || aimed.get() && count.get()==n class:active=move || count.get()==n class:done=move || count.get().gt(&n)>
                                 {move || if count.get()>n {"✓".into()} else {n.to_string()}}
-                            </span>
+                            </button>
                         }).collect_view() }
                     </Show>
                 </div>
@@ -477,7 +555,7 @@ fn Camera() -> impl IntoView {
                 <Show when=move || !draft.with(String::is_empty)>
                     <img class="draft" src=draft alt="Scan preview"/>
                 </Show>
-                <Show when=move || busy.get() && turning.get()==0>
+                <Show when=move || busy.get() && !(sampling.get() && live.get()) && turning.get()==0>
                     <div class="busy" role="status">{move ||if capturing.get() {"Hold still…"} else {"Processing scan…"}}</div>
                 </Show>
                 <div class="guides" aria-hidden="true"></div>
@@ -487,12 +565,21 @@ fn Camera() -> impl IntoView {
                         <circle cx="24" cy="26" r="7"/>
                     </svg>
                     <h2>{move || if pending.get() {"Opening camera…"} else if error.get().is_empty() {"Scan a photo"} else {"Camera unavailable"}}</h2>
-                    <p>{move || if pending.get() {"Allow access in your browser when prompted."} else if error.get().is_empty() {"Enable your camera to get started."} else {error.get()}}</p>
+                    <p>{move || if sample_failed.get() {"Couldn’t load the sample. Try again."} else if pending.get() {"Allow access in your browser when prompted."} else if error.get().is_empty() {"Enable your camera or try a sample."} else {error.get()}}</p>
                 </div>
             </section>
-            <Show when=move || !live.get() && !reviewing()>
+            <Show when=move || inspecting.get()>
+                <div class="actions">
+                    <button class="quiet" on:click=move |_|reset()>"Back"</button>
+                    <button on:click=move |_|start_sample()>"Start scanning"</button>
+                </div>
+            </Show>
+            <Show when=move || !live.get() && !reviewing() && !inspecting.get()>
                 <button on:click=toggle disabled=move || pending.get() || busy.get()>
                     {move || if pending.get() {"Opening…"} else if error.get().is_empty() {"Enable camera"} else {"Try again"}}
+                </button>
+                <button class="quiet sample" on:click=move |_|{reset();inspecting.set(true);} disabled=move || pending.get() || busy.get() || saving.get()>
+                    "Try sample scan"
                 </button>
             </Show>
             <Show when=move || live.get()>
@@ -507,8 +594,8 @@ fn Camera() -> impl IntoView {
                 </div>
                 <div class="hint" role="status">{hint}</div>
                 <div class="controls">
-                    <button class="quiet" on:click=toggle disabled=move || busy.get()>"Turn off"</button>
-                    <button class="shutter" aria-label="Capture photo" on:click=shoot disabled=move || busy.get()></button>
+                    <button class="quiet" on:click=toggle disabled=move || busy.get()>{move || if sampling.get() {"Exit sample"}else{"Turn off"}}</button>
+                    <button class="shutter" aria-label="Capture photo" on:click=shoot disabled=move || busy.get() || needs_aim()></button>
                     <span>{move || if guided.get() {format!("{} / 5", count.get()+1)} else {"Single".into()}}</span>
                 </div>
             </Show>
@@ -528,7 +615,7 @@ fn Camera() -> impl IntoView {
                         <button class="quiet remove" disabled=move || saving.get() || busy.get() on:click=move |_|confirming.set(true)>"Delete"</button>
                     </div>
                     <div class="exports">
-                    <button class="quiet next" disabled=move || saving.get() || busy.get() on:click=move |e| {reset();toggle(e);}>"New scan"</button>
+                    <button class="quiet next" disabled=move || saving.get() || busy.get() on:click=move |e| {let sample=sampling.get();reset();if !sample {toggle(e);}}>"New scan"</button>
                     {can_share.then(||view!{
                         <button class="save share" disabled=move || busy.get() on:click=share_scan>"Save or share"</button>
                     })}
@@ -551,7 +638,7 @@ fn Camera() -> impl IntoView {
             <Show when=move || live.get() || reviewing()>
                 <div role="alert">{error}</div>
             </Show>
-            <Show when=move || !editing.get() && !pending.get() && count.get()==0 && gallery.with(|g|!g.items.is_empty())>
+            <Show when=move || !inspecting.get() && !(sampling.get() && live.get()) && !editing.get() && !pending.get() && count.get()==0 && gallery.with(|g|!g.items.is_empty())>
                 <aside aria-label="Session scans">
                     <strong>{move ||gallery.with(|g|format!("This session · {}",g.items.len()))}</strong>
                     <div class="strip">

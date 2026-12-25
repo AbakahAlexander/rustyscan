@@ -20,11 +20,23 @@
   <a href="https://github.com/AbakahAlexander/rustyscan/issues">Issues</a>
 </p>
 
+[![RustyScan demo showing guided capture, glare reduction and PNG export](docs/media/rustyscan-demo.gif)](docs/media/rustyscan-demo.mp4)
+
+<p align="center">
+  <a href="docs/media/rustyscan-demo.mp4">Watch the 15-second demo (MP4)</a> ·
+  <a href="#before-and-after">Compare the results</a>
+</p>
+
+<details>
+<summary>View screenshots of capture, corner adjustment and review</summary>
+
 <p align="center">
   <img src="docs/images/capture.png" width="32%" alt="Guided capture with four numbered targets around a landscape print">
   <img src="docs/images/corners.png" width="32%" alt="Corner editor with four handles around the tilted print">
   <img src="docs/images/review.png" width="32%" alt="Straightened scan with edit controls, PNG download and session gallery">
 </p>
+
+</details>
 
 <p align="center">
   ⭐ If you find RustyScan useful, consider giving it a star.
@@ -32,7 +44,34 @@
 
 RustyScan is an open-source photo scanner built with Rust and WebAssembly. It detects the edges of a print, straightens the image and exports a PNG. For glossy photos, it can combine five views to reduce reflections.
 
+## Before and after
+
+Look at the red button and the wires on the glossy game box. The reflection washes them out in the first photo. RustyScan combines five photos to bring those details back.
+
+| Before · First photo | After · RustyScan export |
+| :---: | :---: |
+| ![Glare across the center of the Power Grid box](docs/images/before-scan.jpg) | ![The red button and wiring are clearer after glare reduction](docs/images/after-scan.png) |
+
+The demo and comparison use five real photos replayed through the browser app. The camera stayed fixed while the light moved. We edited the timing and added captions and tap markers for the walkthrough. The result is the unedited 1500 × 1000 PNG from RustyScan.
+
+<sub>Photos from [MIT’s Multi-Illumination Dataset](https://projects.csail.mit.edu/illumination/) by Lukas Murmann, Michael Gharbi, Miika Aittala and Fredo Durand · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Scene everett_dining2](https://projects.csail.mit.edu/illumination/databrowser/everett_dining2/index.html), lighting directions 14, 1, 7, 8 and 11.</sub>
+
+## Performance
+
+**Mobile test** — An iPhone 15 Pro Max produced a 2554 × 3242 PNG in a manual scan of a printed invitation. Output size varies with framing and cropping. We haven't measured processing time on this phone yet.
+
+**Desktop benchmark** — We ran the release build in headless Chrome 150 on Linux with an Intel Core i7-13620H using the photos above.
+
+| Mode | Median processing time | Range | PNG resolution |
+| --- | ---: | ---: | ---: |
+| Single shot | 108 ms | 103–111 ms | 1500 × 1000 |
+| Glare removal (5 photos) | 436 ms | 421–459 ms | 1500 × 1000 |
+
+Each mode ran 10 times after one warm-up. We timed processing from the first decoded frame submitted to the finished PNG and previews. This excludes camera capture, image decoding and saving to the device. All five photos aligned in every glare removal run.
+
 ## Scan a photo
+
+No camera handy? [Open RustyScan](https://abakahalexander.github.io/rustyscan/) and choose **Try sample scan** to inspect the original photo. Drag it into the scanner or select **Start scanning**. Take one shot, or enable **Glare removal**, take the first shot and move to or tap each numbered target before pressing the shutter again. Each target shows a real photo taken under different lighting.
 
 1. [Open RustyScan](https://abakahalexander.github.io/rustyscan/) on your phone, select **Enable camera** and allow camera access.
 2. Fit the whole print in the frame. For a matte print, take one shot. For a glossy print, turn on **Glare removal** and take the first shot, then follow the four corner guides. Keep the entire print visible as you move.

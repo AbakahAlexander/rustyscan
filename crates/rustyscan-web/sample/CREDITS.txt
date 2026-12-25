@@ -1,0 +1,5 @@
+Sample photos from the MIT Multi-Illumination Dataset
+Lukas Murmann, Michael Gharbi, Miika Aittala and Fredo Durand
+https://projects.csail.mit.edu/illumination/databrowser/everett_dining2/index.html
+Unmodified JPEGs, lighting directions 14, 1, 7, 8 and 11
+Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/
