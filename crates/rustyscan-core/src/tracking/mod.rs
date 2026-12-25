@@ -2,7 +2,8 @@
 use crate::{detection, Corners, Point, Quad, RgbaImage, FULL};
 use image::imageops;
 
-const GRID: usize = 64;
+// Retain small text strokes so nearby samples can be aligned after camera motion.
+const GRID: usize = 96;
 const STABLE_FRAMES: usize = 4;
 // Give a complete outline priority over a borderless view for about a second.
 const FULL_VIEW_FRAMES: usize = 9;
@@ -39,6 +40,50 @@ impl Signature {
             .sum::<i32>();
         dot as f32 > 0.60 * self.norm * other.norm
     }
+
+    fn same_page(&self, other: &Self) -> bool {
+        if self.matches(other) {
+            return true;
+        }
+        if self
+            .color
+            .iter()
+            .zip(other.color)
+            .any(|(a, b)| (a - b).abs() > 32.)
+        {
+            return false;
+        }
+        // Full-frame captures have no page corners to cancel camera translation.
+        // Align only a small displacement and normalize over the shared area.
+        for dy in -2i32..=2 {
+            for dx in -2i32..=2 {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                let (ax, ay) = (dx.max(0) as usize, dy.max(0) as usize);
+                let (bx, by) = ((-dx).max(0) as usize, (-dy).max(0) as usize);
+                let width = GRID - dx.unsigned_abs() as usize;
+                let height = GRID - dy.unsigned_abs() as usize;
+                let (mut dot, mut a_norm, mut b_norm) = (0i32, 0i32, 0i32);
+                for row in 0..height {
+                    let a = &self.values[(row + ay) * GRID + ax..][..width];
+                    let b = &other.values[(row + by) * GRID + bx..][..width];
+                    for (&a, &b) in a.iter().zip(b) {
+                        let (a, b) = (i32::from(a), i32::from(b));
+                        dot += a * b;
+                        a_norm += a * a;
+                        b_norm += b * b;
+                    }
+                }
+                // Searching offsets needs stronger agreement than the fixed
+                // comparison, to keep similarly laid-out pages separate.
+                if dot as f32 > 0.65 * (a_norm as f32).sqrt() * (b_norm as f32).sqrt() {
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }
 
 fn measure(image: &RgbaImage, q: Quad) -> Option<View> {
@@ -63,8 +108,8 @@ fn measure(image: &RgbaImage, q: Quad) -> Option<View> {
             let lap = 4. * at(x, y) - at(x - 1, y) - at(x + 1, y) - at(x, y - 1) - at(x, y + 1);
             sharpness += lap * lap;
             let mut sum = 0;
-            for dy in 0..2 {
-                for dx in 0..2 {
+            for dy in 0..3 {
+                for dx in 0..3 {
                     let pixel = image.get_pixel(x + dx, y + dy);
                     for i in 0..3 {
                         rgb[i] += pixel[i] as f32;
@@ -72,11 +117,11 @@ fn measure(image: &RgbaImage, q: Quad) -> Option<View> {
                     sum += pixel[0] as i16 + 2 * pixel[1] as i16 + pixel[2] as i16;
                 }
             }
-            values.push(sum / 16);
+            values.push(sum / 36);
         }
     }
     let n = values.len() as f32;
-    let color = rgb.map(|c| c / (4. * n));
+    let color = rgb.map(|c| c / (9. * n));
     let mean = (color[0] + 2. * color[1] + color[2]) / 4.;
     let mut contrast = 0.;
     for value in &mut values {
@@ -154,7 +199,7 @@ impl Tracker {
             let Some(view) = measure(image, q) else {
                 continue;
             };
-            if self.saved.iter().any(|(_, s)| s.matches(&view.signature)) {
+            if self.saved.iter().any(|(_, s)| s.same_page(&view.signature)) {
                 seen = true;
                 continue;
             }
@@ -172,7 +217,7 @@ impl Tracker {
                 Point::new(3., h),
             ];
             if let Some(mut view) = measure(image, frame) {
-                if self.saved.iter().any(|(_, s)| s.matches(&view.signature)) {
+                if self.saved.iter().any(|(_, s)| s.same_page(&view.signature)) {
                     seen = true;
                 } else {
                     view.corners = FULL;
@@ -266,6 +311,90 @@ mod tests {
 
     fn ready(tracker: &mut Tracker, image: &RgbaImage) -> bool {
         matches!(tracker.observe(image), Step::Tracking { capture: true, .. })
+    }
+
+    fn page(mut seed: u32) -> RgbaImage {
+        let mut image = RgbaImage::from_pixel(320, 240, Rgba([240, 240, 240, 255]));
+        // Synthetic text: every page shares margins, line spacing and glyph
+        // positions, while the individual strokes depend on the page number.
+        for y in (24..216).step_by(20) {
+            for x in (24..288).step_by(12) {
+                for row in 0..5 {
+                    for col in 0..3 {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        if seed >> 31 == 1 {
+                            for dy in 0..2 {
+                                for dx in 0..2 {
+                                    image.put_pixel(
+                                        x + col * 2 + dx,
+                                        y + row * 2 + dy,
+                                        Rgba([30, 30, 30, 255]),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        image
+    }
+
+    fn shifted(image: &RgbaImage, dx: i64, dy: i64) -> RgbaImage {
+        let mut moved = RgbaImage::from_pixel(320, 240, Rgba([240, 240, 240, 255]));
+        imageops::overlay(&mut moved, image, dx, dy);
+        moved
+    }
+
+    #[test]
+    fn slightly_shifted_borderless_pages_are_saved_only_once_in_order() {
+        let mut tracker = Tracker::default();
+        let second = page(2);
+        let frames = [
+            page(1),
+            second.clone(),
+            shifted(&second, 5, 3),
+            shifted(&second, -4, -3),
+        ];
+        let mut saved = Vec::new();
+        for (view, frame) in frames.iter().enumerate() {
+            for _ in 0..FULL_VIEW_FRAMES + 2 {
+                if ready(&mut tracker, frame) {
+                    saved.push(view);
+                    tracker.commit(saved.len());
+                }
+            }
+        }
+        assert_eq!(
+            saved,
+            [0, 1],
+            "save the first and second pages, without shifted duplicates"
+        );
+        for dx in -5..=5 {
+            for dy in -5..=5 {
+                assert!(
+                    matches!(
+                        tracker.observe(&shifted(&second, dx, dy)),
+                        Step::AlreadyScanned
+                    ),
+                    "duplicate at offset ({dx}, {dy})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn borderless_pages_with_the_same_layout_and_different_strokes_stay_separate() {
+        let mut tracker = Tracker::default();
+        for seed in 1..=5 {
+            let image = page(seed);
+            for _ in 1..FULL_VIEW_FRAMES {
+                assert!(!ready(&mut tracker, &image));
+            }
+            assert!(ready(&mut tracker, &image), "missing page {seed}");
+            tracker.commit(seed as usize);
+            assert!(matches!(tracker.observe(&image), Step::AlreadyScanned));
+        }
     }
 
     #[test]
