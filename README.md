@@ -80,10 +80,10 @@ No camera handy? [Open RustyScan](https://abakahalexander.github.io/rustyscan/) 
 
 ## Continuous scanning (beta)
 
-1. Choose **Enable camera** → **Start continuous scan**. Keep all four edges of each item visible against a contrasting background.
+1. Choose **Enable camera** -> **Start continuous scan**. Keep all four edges of each item visible against a contrasting background.
 2. Pause until the saved count increases, then turn the page, replace the item or move to the next print. For multiple items in view, wait for each one to register.
 3. Choose **Stop & review**. Check for missing or repeated pages, adjust corners and use **Earlier** or **Later** to change the order.
-4. Choose **Create PDF** → **Download PDF**. You can also save individual scans as PNGs.
+4. Choose **Create PDF** -> **Download PDF**. You can also save individual scans as PNGs.
 
 If RustyScan can’t find the edges, pause for about a second to capture the full view. Use **Adjust corners** to crop it during review.
 
