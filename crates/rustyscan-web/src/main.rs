@@ -173,7 +173,8 @@ fn Camera() -> impl IntoView {
         });
     };
 
-    let can_share = share::supported();
+    let prefer_share = share::preferred();
+    let share_failed = RwSignal::new(false);
     let share_scan = move |_| {
         let Some(blob) = export.get_value() else {
             return;
@@ -181,7 +182,9 @@ fn Camera() -> impl IntoView {
         error.set("");
         let promise = share::open(&blob, &share::filename());
         leptos::task::spawn_local(async move {
-            if JsFuture::from(promise).await.is_err() {
+            if JsFuture::from(promise).await.is_err() && export.get_value().as_ref() == Some(&blob)
+            {
+                share_failed.set(true);
                 error.set("Couldn’t share this image. Try Download PNG instead.");
             }
         });
@@ -212,6 +215,7 @@ fn Camera() -> impl IntoView {
         };
         release();
         selected.set(Some(photo.clone()));
+        share_failed.set(false);
         export.set_value(Some(output.png));
         dimensions.set(output.dimensions);
         preview.set(url);
@@ -636,14 +640,15 @@ fn Camera() -> impl IntoView {
                     </div>
                     <div class="exports">
                     <button class="quiet next" disabled=move || saving.get() || busy.get() on:click=move |e| {let sample=sampling.get();reset();if !sample {toggle(e);}}>"New scan"</button>
-                    {can_share.then(||view!{
-                        <button class="save share" disabled=move || busy.get() on:click=share_scan>"Save or share"</button>
-                    })}
-                    <a class=if can_share {"download"} else {"save"} on:click=move |event| {
+                    <Show when=move || prefer_share && !share_failed.get() fallback=move || view! {
+                        <a class="save" on:click=move |event| {
                             if let Some(link)=event.target().and_then(|e|e.dyn_into::<web_sys::Element>().ok()){
                                 let _=link.set_attribute("download",&share::filename());
                             }
                         } download="RustyScan.png" href=move || (!busy.get()).then(||preview.get())>{move ||if turning.get()!=0 {"Preparing PNG…"} else {"Download PNG"}}</a>
+                    }>
+                        <button class="save share" disabled=move || busy.get() on:click=share_scan>"Save or share"</button>
+                    </Show>
                     </div>
                     </Show>
                 </Show>

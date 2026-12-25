@@ -76,7 +76,7 @@ No camera handy? [Open RustyScan](https://abakahalexander.github.io/rustyscan/) 
 1. [Open RustyScan](https://abakahalexander.github.io/rustyscan/) on your phone, select **Enable camera** and allow camera access.
 2. Fit the whole print in the frame. For a matte print, take one shot. For a glossy print, turn on **Glare removal** and take the first shot, then follow the four corner guides. Keep the entire print visible as you move.
 3. Review the automatic crop and perspective correction. Use **Rotate** or **Adjust corners** if needed.
-4. Choose **Download PNG** or **Save or share** on supported devices.
+4. On mobile, tap **Save or share**. Choose **Download PNG** on desktop or if mobile sharing is unavailable or fails.
 
 **Save scans you want to keep before reloading or closing the page.** The session gallery stores editable originals locally in IndexedDB. It removes the oldest scans when the gallery exceeds 256 MiB.
 
