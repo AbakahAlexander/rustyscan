@@ -84,6 +84,7 @@ pub fn render_edit(frame: ImageData, values: &[f64], turns: u8) -> Result<ImageD
     data(&adjust(&image, points).ok_or(JsValue::NULL)?)
 }
 
+#[derive(Clone)]
 pub struct Output {
     pub png: Blob,
     pub source: Blob,

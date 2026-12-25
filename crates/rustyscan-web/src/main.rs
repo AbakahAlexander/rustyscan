@@ -71,6 +71,8 @@ fn Camera() -> impl IntoView {
     let draft = RwSignal::new(String::new());
     let turning = RwSignal::new(0u8);
     let saving = RwSignal::new(false);
+    let recent = StoredValue::new_local(gallery::Recent::default());
+    let switching = RwSignal::new(false);
     let gallery = RwSignal::new(Gallery::default());
     let sequence = StoredValue::new(0usize);
     let selected = RwSignal::new_local(None::<Photo>);
@@ -190,10 +192,18 @@ fn Camera() -> impl IntoView {
                         turns,
                         status: String,
                         output: processor::Output,
-                        store: bool|
+                        prepared: Option<String>|
           -> Result<(), JsValue> {
-        let url = web_sys::Url::create_object_url_with_blob(&output.png)?;
-        let editor = web_sys::Url::create_object_url_with_blob(&output.editor)?;
+        let store = prepared.is_none();
+        let url = match prepared {
+            Some(url) => url,
+            None => web_sys::Url::create_object_url_with_blob(&output.png)?,
+        };
+        let editor =
+            web_sys::Url::create_object_url_with_blob(&output.editor).inspect_err(|_| {
+                let _ = web_sys::Url::revoke_object_url(&url);
+            })?;
+        let cached = output.clone();
         let photo = Photo {
             id,
             turns,
@@ -215,12 +225,15 @@ fn Camera() -> impl IntoView {
             leptos::task::spawn_local(async move {
                 let mut next = gallery.get_untracked();
                 if next.store(&photo, output.thumb).await.is_ok() {
+                    recent.update_value(|r| r.remember(id, cached, &next));
                     gallery.set(next);
                 } else {
                     error.set("Gallery unavailable or full. Export this scan before leaving it. Earlier scans are unchanged.");
                 }
                 saving.set(false);
             });
+        } else {
+            gallery.with_untracked(|g| recent.update_value(|r| r.remember(id, cached, g)));
         }
         Ok(())
     };
@@ -268,7 +281,7 @@ fn Camera() -> impl IntoView {
                 }
                 if result
                     .and_then(|output| {
-                        display(photo.id, orientation, photo.status.clone(), output, true)
+                        display(photo.id, orientation, photo.status.clone(), output, None)
                     })
                     .is_err()
                 {
@@ -289,18 +302,31 @@ fn Camera() -> impl IntoView {
         let Some(entry) = gallery.with(|g| g.items.iter().find(|p| p.id == id).cloned()) else {
             return;
         };
-        draft.set(entry.thumb.as_ref().clone());
+        if selected.with(|photo| photo.as_ref().is_some_and(|p| p.id == id)) {
+            return;
+        }
+        switching.set(true);
         busy.set(true);
         leptos::task::spawn_local(async move {
             let result = async {
-                let photo = entry.open().await?;
-                let output = processor::result(processor::render(
-                    &photo.source,
-                    photo.corners.as_flattened(),
-                    photo.turns,
-                ))
-                .await?;
-                display(photo.id, photo.turns, photo.status, output, false)
+                let cached = recent.with_value(|r| r.get(id));
+                let (turns, status, output) = if let Some(output) = cached {
+                    (entry.turns, entry.status, output)
+                } else {
+                    let photo = entry.open().await?;
+                    let output = processor::result(processor::render(
+                        &photo.source,
+                        photo.corners.as_flattened(),
+                        photo.turns,
+                    ))
+                    .await?;
+                    (photo.turns, photo.status, output)
+                };
+                let url = gallery::prepare(&output.png)
+                    .await?
+                    .as_string()
+                    .ok_or(JsValue::NULL)?;
+                display(id, turns, status, output, Some(url))
             }
             .await;
             if result.is_ok() {
@@ -309,7 +335,7 @@ fn Camera() -> impl IntoView {
             } else {
                 error.set("Couldn’t open this scan.");
             }
-            draft.set(String::new());
+            switching.set(false);
             busy.set(false);
         });
     };
@@ -320,6 +346,7 @@ fn Camera() -> impl IntoView {
             if !gallery.with_untracked(|g| g.items.iter().any(|p| p.id == photo.id))
                 || Gallery::delete(photo.id).await.is_ok()
             {
+                recent.update_value(|r| r.remove(photo.id));
                 gallery.update(|g| {
                     g.items.retain(|p| p.id != photo.id);
                     g.evicted = 0;
@@ -349,7 +376,7 @@ fn Camera() -> impl IntoView {
                 *n
             })
             .unwrap();
-        display(id, 0, status, output, true)
+        display(id, 0, status, output, None)
     };
     let start_sample = move || {
         inspecting.set(false);
@@ -601,16 +628,16 @@ fn Camera() -> impl IntoView {
             </Show>
             <Show when=reviewing>
                 <div class="hint" role="status">{summary}</div>
-                <Show when=move || !editing.get() && (!busy.get() || turning.get()!=0)>
+                <Show when=move || !editing.get() && (!busy.get() || switching.get() || turning.get()!=0)>
                     <Show when=move || confirming.get()>
                         <div class="actions confirm">
                             <button class="quiet" on:click=move |_|confirming.set(false)>"Cancel"</button>
-                            <button class="delete" on:click=delete>"Delete scan?"</button>
+                            <button class="delete" disabled=move || busy.get() on:click=delete>"Delete scan?"</button>
                         </div>
                     </Show>
                     <Show when=move || !confirming.get()>
                     <div class="actions review-tools">
-                        <button class="quiet rotate" disabled=move || saving.get() on:click=move |_|update(true)>"Rotate"</button>
+                        <button class="quiet rotate" disabled=move || saving.get() || switching.get() on:click=move |_|update(true)>"Rotate"</button>
                         <button class="quiet adjust" disabled=move || saving.get() || busy.get() on:click=edit>"Adjust corners"</button>
                         <button class="quiet remove" disabled=move || saving.get() || busy.get() on:click=move |_|confirming.set(true)>"Delete"</button>
                     </div>

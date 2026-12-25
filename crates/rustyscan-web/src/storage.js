@@ -93,3 +93,35 @@ export async function load(id) {
 
 // Retry interrupted cleanup on page load, even before another photo is taken.
 if (typeof document !== "undefined" && navigator.locks && crypto.randomUUID) database().catch(() => {});
+
+// Keep at most one neighboring scan decoded. Its URL transfers to the view on selection.
+let neighbor;
+function decode(blob) {
+    const image = new Image();
+    const url = URL.createObjectURL(blob);
+    image.src = url;
+    const ready = image.decode().then(() => url).catch(error => {
+        URL.revokeObjectURL(url);
+        throw error;
+    });
+    return {blob, image, url, ready};
+}
+
+export function preload(blob) {
+    if (neighbor?.blob === blob) return;
+    if (neighbor) URL.revokeObjectURL(neighbor.url);
+    neighbor = undefined;
+    if (!blob) return;
+    const pending = decode(blob);
+    neighbor = pending;
+    pending.ready.catch(() => {
+        if (neighbor === pending) neighbor = undefined;
+    });
+}
+
+export function prepare(blob) {
+    if (neighbor?.blob !== blob) return decode(blob).ready;
+    const {ready} = neighbor;
+    neighbor = undefined;
+    return ready;
+}
