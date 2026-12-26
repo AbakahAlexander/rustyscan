@@ -1,7 +1,7 @@
 <h1 align="center">RustyScan</h1>
 
 <p align="center">
-  Scan printed photos in your browser. Your pictures stay on your device.
+  Scan multiple prints in your browser and export them as one PDF. Your pictures stay on your device.
 </p>
 
 <p align="center">
@@ -20,12 +20,19 @@
   <a href="https://github.com/AbakahAlexander/rustyscan/issues">Issues</a>
 </p>
 
-[![RustyScan demo showing guided capture, glare reduction and PNG export](docs/media/rustyscan-demo.gif)](docs/media/rustyscan-demo.mp4)
+**Continuous scanning (beta)** automatically crops and straightens each photo. For glare removal, use [single scan](#single-scan-with-glare-removal).
+
+The simulated camera shows three real photos from an angle, with a slight bend in each print. Compare each camera view with the [PDF exported by RustyScan](docs/media/continuous-scan.pdf). The demo is edited for time. Scanning on a phone may take longer.
+
+[![RustyScan continuous scanning (beta) scans three photos one at a time and exports one PDF](docs/media/continuous-scan.gif)](docs/media/continuous-scan.mp4)
 
 <p align="center">
-  <a href="docs/media/rustyscan-demo.mp4">Watch the 15-second demo (MP4)</a> ·
+  <a href="docs/media/continuous-scan.mp4">Continuous scanning (beta) · 20 seconds</a> ·
+  <a href="docs/media/rustyscan-demo.mp4">Single scan with glare removal</a> ·
   <a href="#before-and-after">Compare the results</a>
 </p>
+
+<sub>Photos from Pexels · [Family at the beach](https://www.pexels.com/photo/a-family-playing-together-by-the-seashore-12341834/) · [Mountain hike](https://www.pexels.com/photo/man-and-woman-sitting-in-mountains-and-smiling-5715171/) · [Playing at sunset](https://www.pexels.com/photo/father-and-child-playing-on-a-sandy-beach-at-sunset-3968119/) · [Pexels license](https://www.pexels.com/license/)</sub>
 
 <details>
 <summary>View screenshots of capture, corner adjustment and review</summary>
@@ -44,6 +51,10 @@
 
 RustyScan is an open-source photo scanner built with Rust and WebAssembly. It detects the edges of a print, straightens the image and exports a PNG. For glossy photos, it can combine five views to reduce reflections.
 
+## Single scan with glare removal
+
+[![RustyScan combines five views of one glossy print and exports a PNG](docs/media/rustyscan-demo.gif)](docs/media/rustyscan-demo.mp4)
+
 ## Before and after
 
 Look at the red button and the wires on the glossy game box. The reflection washes them out in the first photo. RustyScan combines five photos to bring those details back.
@@ -52,7 +63,7 @@ Look at the red button and the wires on the glossy game box. The reflection wash
 | :---: | :---: |
 | ![Glare across the center of the Power Grid box](docs/images/before-scan.jpg) | ![The red button and wiring are clearer after glare reduction](docs/images/after-scan.png) |
 
-The demo and comparison use five real photos replayed through the browser app. The camera stayed fixed while the light moved. We edited the timing and added captions and tap markers for the walkthrough. The result is the unedited 1500 × 1000 PNG from RustyScan.
+The guided glare removal demo and comparison use five real photos replayed through the browser app. The camera stayed fixed while the light moved. We edited the timing and added captions and tap markers for the walkthrough. The result is the unedited 1500 × 1000 PNG from RustyScan.
 
 <sub>Photos from [MIT’s Multi-Illumination Dataset](https://projects.csail.mit.edu/illumination/) by Lukas Murmann, Michael Gharbi, Miika Aittala and Fredo Durand · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Scene everett_dining2](https://projects.csail.mit.edu/illumination/databrowser/everett_dining2/index.html), lighting directions 14, 1, 7, 8 and 11.</sub>
 
