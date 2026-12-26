@@ -62,8 +62,11 @@ button {
 }
 button:hover { background: #1646b3; }
 button:disabled { opacity: .7; cursor: wait; }
-footer { font-size: 13px; color: #50627d; gap: 6px; }
+footer { flex-wrap: wrap; font-size: 13px; color: #50627d; gap: 6px; }
 footer svg { width: 15px; }
+footer span { width: 100%; }
+footer a { color: #184bb6; font-weight: 600; text-underline-offset: 3px; }
+footer a:hover { color: #102443; }
 @media (max-height: 520px) {
   main { padding: 8px 0; }
   h1, footer { display: none; }

@@ -806,6 +806,10 @@ fn Camera() -> impl IntoView {
                     <path d="M8 10V7a4 4 0 0 1 8 0V10"/>
                 </svg>
                 "Your photos stay on this device"
+                <span>
+                    "Like RustyScan? "
+                    <a href="https://github.com/AbakahAlexander/rustyscan" target="_blank" rel="noopener noreferrer">"Star it on GitHub"</a>
+                </span>
             </footer>
         </main>
     }
